@@ -8,6 +8,16 @@
 import { classLayout, layoutToSvg, p3IsGrid } from './sheetTemplates'
 import type { ClassLayout, ClassCounts } from './sheetTemplates'
 import type { PaperConfig } from './omr'
+import { DEFAULT_HEADER, SF_BLOCK_MM, schoolFormBlockSvg, schoolFormPageSvg } from './schoolForm'
+import type { SheetHeader } from './schoolForm'
+
+/** Mẫu "Phiếu chuẩn dạng trường" (không import omr.ts để tránh vòng phụ thuộc) */
+const schoolForm = (cfg: PaperConfig) => cfg.sheet === 'class' && cfg.form === 'school'
+
+/** Tiêu đề mặc định của phiếu chuẩn dạng trường: kỳ thi = tên đợt chấm */
+export function headerFor(title: string, h?: Partial<SheetHeader>): SheetHeader {
+  return { ...DEFAULT_HEADER, kyThi: title || DEFAULT_HEADER.kyThi, ...(h || {}) }
+}
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
@@ -26,7 +36,8 @@ function innerSvg(svg: string): string {
 }
 
 /** SVG cả tờ A4 (210 × 297 mm): 1 phiếu, hoặc 2 phiếu nửa trang + đường cắt */
-export function sheetPageSvg(cfg: PaperConfig, title: string): string {
+export function sheetPageSvg(cfg: PaperConfig, title: string, header?: Partial<SheetHeader>): string {
+  if (schoolForm(cfg)) return schoolFormPageSvg(headerFor(title, header), `Phiếu chuẩn dạng trường – ${title}`)
   const l = layoutOf(cfg)
   const one = innerSvg(layoutToSvg(l, title))
   const body =
@@ -39,7 +50,9 @@ export function sheetPageSvg(cfg: PaperConfig, title: string): string {
 }
 
 /** SVG xem trước một phiếu (co giãn theo khung chứa) */
-export function sheetPreviewSvg(cfg: PaperConfig): string {
+export function sheetPreviewSvg(cfg: PaperConfig, title = '', header?: Partial<SheetHeader>): string {
+  if (schoolForm(cfg))
+    return schoolFormPageSvg(headerFor(title, header)).replace(/width="210mm" height="297mm"/, 'width="100%" preserveAspectRatio="xMidYMin meet"')
   const l = layoutOf(cfg)
   return layoutToSvg(l).replace(/width="[\d.]+mm" height="[\d.]+mm"/, 'width="100%" preserveAspectRatio="xMidYMin meet"')
 }
@@ -55,9 +68,10 @@ function fileBase(title: string): string {
   return s || 'phieu_tra_loi'
 }
 
-export function openPrintSheets(cfg: PaperConfig, title: string) {
-  const l = layoutOf(cfg)
-  const page = sheetPageSvg(cfg, title)
+export function openPrintSheets(cfg: PaperConfig, title: string, header?: Partial<SheetHeader>) {
+  const sf = schoolForm(cfg)
+  const l = sf ? null : layoutOf(cfg)
+  const page = sheetPageSvg(cfg, title, header)
   const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Phiếu trả lời – ${esc(title)}</title>
 <style>
 @page { size: A4 portrait; margin: 0 }
@@ -68,8 +82,8 @@ html, body { margin: 0; padding: 0; background: #6b7280; -webkit-print-color-adj
 @media print { html, body { background: #fff } .page { margin: 0; box-shadow: none; page-break-after: always } .note { display: none } }
 </style></head><body>
 <div class="note"><b>Khi in:</b> khổ giấy A4, tỉ lệ 100% (Actual size / Không co giãn), lề = Không. Có thể chọn máy in "Lưu dưới dạng PDF" để giữ file và photo.
-${l.size === 'A5' ? 'Mỗi tờ A4 có 2 phiếu — cắt theo đường kẻ ✂.' : ''} Giữ nguyên các ô vuông đen ở góc${p3IsGrid(countsOf(cfg)) ? ' và ở hai mép giấy ngang Phần III' : ''} (máy dùng để định vị khi quét).
-${p3IsGrid(countsOf(cfg)) ? '<br><b>Phần III:</b> học sinh tô kín ô bằng bút chì 2B hoặc bút mực đen, mỗi cột tô đúng một ô (dấu −, dấu phẩy hoặc chữ số), ghép từ trái sang phải; ô vuông trên cùng chỉ để ghi nháp, máy không đọc.' : ''}</div>
+${l?.size === 'A5' ? 'Mỗi tờ A4 có 2 phiếu — cắt theo đường kẻ ✂.' : ''} Giữ nguyên các ô vuông đen ở góc${sf ? ' và trong khung (10 ô)' : p3IsGrid(countsOf(cfg)) ? ' và ở hai mép giấy ngang Phần III' : ''} (máy dùng để định vị khi quét).
+${!sf && p3IsGrid(countsOf(cfg)) ? '<br><b>Phần III:</b> học sinh tô kín ô bằng bút chì 2B hoặc bút mực đen, mỗi cột tô đúng một ô (dấu −, dấu phẩy hoặc chữ số), ghép từ trái sang phải; ô vuông trên cùng chỉ để ghi nháp, máy không đọc.' : ''}</div>
 <div class="page">${page}</div>
 <script>window.onload = () => setTimeout(() => window.print(), 300)</script>
 </body></html>`
@@ -85,10 +99,16 @@ ${p3IsGrid(countsOf(cfg)) ? '<br><b>Phần III:</b> học sinh tô kín ô bằn
 
 // ---------------- TẠO FILE PDF (không cần thư viện) ----------------
 
-/** Vẽ SVG ra canvas ở độ phân giải dpi */
-async function svgToJpeg(svg: string, dpi: number): Promise<{ bytes: Uint8Array; w: number; h: number }> {
-  const W = Math.round((210 / 25.4) * dpi),
-    H = Math.round((297 / 25.4) * dpi)
+/** Vẽ SVG (khổ wMm × hMm) ra canvas ở độ phân giải dpi. png = true: ảnh PNG nền trong suốt; không thì JPEG nền trắng */
+async function svgToImage(
+  svg: string,
+  dpi: number,
+  wMm = 210,
+  hMm = 297,
+  png = false,
+): Promise<{ bytes: Uint8Array; w: number; h: number }> {
+  const W = Math.round((wMm / 25.4) * dpi),
+    H = Math.round((hMm / 25.4) * dpi)
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -102,10 +122,12 @@ async function svgToJpeg(svg: string, dpi: number): Promise<{ bytes: Uint8Array;
     c.height = H
     const ctx = c.getContext('2d')
     if (!ctx) throw new Error('Trình duyệt không hỗ trợ vẽ hình.')
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, W, H)
+    if (!png) {
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, W, H)
+    }
     ctx.drawImage(img, 0, 0, W, H)
-    const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.92))
+    const blob = await new Promise<Blob | null>((resolve) => (png ? c.toBlob(resolve, 'image/png') : c.toBlob(resolve, 'image/jpeg', 0.92)))
     if (!blob) throw new Error('Không tạo được ảnh phiếu.')
     return { bytes: new Uint8Array(await blob.arrayBuffer()), w: W, h: H }
   } finally {
@@ -152,26 +174,57 @@ function jpegToPdf(jpg: { bytes: Uint8Array; w: number; h: number }, title: stri
 }
 
 /** Tạo và tải về file PDF mẫu phiếu (khổ A4, 300 dpi — in ra sắc nét, quét chính xác) */
-export async function downloadSheetPdf(cfg: PaperConfig, title: string): Promise<void> {
-  const svg = sheetPageSvg(cfg, title)
+export async function downloadSheetPdf(cfg: PaperConfig, title: string, header?: Partial<SheetHeader>): Promise<void> {
+  const svg = sheetPageSvg(cfg, title, header)
   // điện thoại yếu: thử lại ở độ phân giải thấp hơn nếu thiếu bộ nhớ
   let jpg: { bytes: Uint8Array; w: number; h: number } | null = null
   let err: unknown = null
   for (const dpi of [300, 200]) {
     try {
-      jpg = await svgToJpeg(svg, dpi)
+      jpg = await svgToImage(svg, dpi)
       break
     } catch (e) {
       err = e
     }
   }
   if (!jpg) throw err instanceof Error ? err : new Error('Không tạo được file PDF.')
-  const blob = jpegToPdf(jpg, title)
+  saveBlob(jpegToPdf(jpg, title), `Phieu_tra_loi_${fileBase(title)}${schoolForm(cfg) ? '_chuan_truong' : ''}.pdf`)
+}
+
+function saveBlob(blob: Blob, name: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `Phieu_tra_loi_${fileBase(title)}.pdf`
+  a.download = name
   document.body.appendChild(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+}
+
+// ---------------- FILE WORD (.docx) ----------------
+
+/**
+ * Tải mẫu phiếu dạng Word (.docx) — giáo viên sửa được tên trường, kỳ thi, môn, thời gian.
+ * KHUNG CHẤM (mốc ■ + mọi ô tô + ô viết) là MỘT ảnh PNG 300 dpi nền trong suốt, KHOÁ TỈ LỆ (Word chỉ phóng/thu đều 2 chiều),
+ * nên thu nhỏ / phóng to thế nào thì vị trí tương đối giữa các mốc ■ và các ô vẫn giữ nguyên — máy vẫn chấm đúng.
+ * Tiêu đề nằm trong bảng có CHIỀU CAO HÀNG CỐ ĐỊNH, lề trang cố định -> gõ thêm chữ không đẩy lệch / tràn khung chấm.
+ * Chỉ dùng cho mẫu "Phiếu chuẩn dạng trường".
+ */
+export async function downloadSheetDocx(cfg: PaperConfig, title: string, header?: Partial<SheetHeader>): Promise<void> {
+  if (!schoolForm(cfg)) throw new Error('Tải file Word chỉ áp dụng cho mẫu "Phiếu chuẩn dạng trường".')
+  const svg = schoolFormBlockSvg()
+  let png: { bytes: Uint8Array; w: number; h: number } | null = null
+  let err: unknown = null
+  for (const dpi of [300, 200]) {
+    try {
+      png = await svgToImage(svg, dpi, SF_BLOCK_MM.w, SF_BLOCK_MM.h, true)
+      break
+    } catch (e) {
+      err = e
+    }
+  }
+  if (!png) throw err instanceof Error ? err : new Error('Không tạo được ảnh khung chấm.')
+  const { buildSheetDocx } = await import('./sheetDocx')
+  const blob = await buildSheetDocx(png.bytes, headerFor(title, header))
+  saveBlob(blob, `Phieu_tra_loi_${fileBase(title)}_chuan_truong.docx`)
 }

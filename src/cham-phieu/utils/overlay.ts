@@ -78,6 +78,13 @@ export function drawGrades(
 ) {
   for (const row of geo.rows) {
     if (row.part === 3) continue // Phần III lưới tô vẽ riêng bên dưới
+    if (row.part === 4) {
+      // vùng tô SBD / Mã đề (phiếu chuẩn dạng trường): không chấm, chỉ khoanh XANH DƯƠNG ô máy đọc được (CAM nếu tô đúp/mờ)
+      const lw = Math.max(2, row.r * 0.28)
+      const warn = row.flagged && (flags['made'] || flags['name'])
+      for (const i of row.marks || []) if (row.centers[i]) ring(ctx, row.centers[i].x, row.centers[i].y, row.r * 1.35, warn ? MARK.warn : MARK.read, lw)
+      continue
+    }
     const R = row.r
     const lw = Math.max(2, R * 0.28)
     const stu = rowIndex(row.id, answers)

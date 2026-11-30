@@ -30,13 +30,16 @@ export interface Pt {
   y: number
 }
 
-/** Một hàng lựa chọn: Phần I = 4 ô A..D, Phần II = 2 ô Đúng/Sai, Phần III = MỘT CỘT của lưới tô (10–11 ô dọc) */
+/**
+ * Một hàng lựa chọn: Phần I = 4 ô A..D, Phần II = 2 ô Đúng/Sai, Phần III = MỘT CỘT của lưới tô (10–11 ô dọc),
+ * part 4 = MỘT CỘT chữ số 0..9 của vùng tô Số báo danh (q = 1) hoặc Mã đề (q = 2) — phiếu chuẩn dạng trường.
+ */
 export interface BubbleRow {
-  part: 1 | 2 | 3
-  q: number // số thứ tự câu (bắt đầu 1)
+  part: 1 | 2 | 3 | 4
+  q: number // số thứ tự câu (bắt đầu 1); part 4: 1 = SBD, 2 = Mã đề
   sub?: number // Phần II: ý 0..3 (a..d)
-  col?: number // Phần III: cột 0..3
-  chars?: string[] // Phần III: ký tự của từng ô trong cột ('-', ',', '0'..'9')
+  col?: number // Phần III / part 4: cột 0..
+  chars?: string[] // Phần III / part 4: ký tự của từng ô trong cột ('-', ',', '0'..'9')
   block: string // các hàng cùng khối được căn chỉnh chung
   r?: number // bán kính ô (tâm nét viền), mặc định = template.bubbleR
   opts: Pt[] // tâm các ô (toạ độ mẫu)
@@ -73,6 +76,11 @@ export interface BubbleRead {
   p2: (boolean | null)[][]
   /** Phần III lưới tô: chuỗi đáp số ghép từ các cột ("-1,5"); 'INVALID' = tô đúp / chuỗi không phải số; null = bỏ trống */
   p3: (string | null)[]
+  /**
+   * Vùng tô Số báo danh / Mã đề (chỉ phiếu có vùng này, khi opt.ids): chuỗi chữ số đã tô; null = không đọc được chắc chắn
+   * (bỏ trống / tô đúp / cột không liền) — lý do trong notes.
+   */
+  ids?: { sbd: string | null; made: string | null; notes: { sbd?: string; made?: string } }
   flags: Record<string, string>
   /** Điểm đậm từng ô theo hàng (để vẽ ảnh đối chiếu, gỡ lỗi). marks: Phần III — các ô máy coi là đã tô trong cột */
   detail: { row: BubbleRow; centers: Pt[]; scores: number[]; rings: number[]; chosen: number | null; flagged: boolean; marks?: number[] }[]
@@ -1221,6 +1229,8 @@ export interface ReadBubblesOptions {
   n2: number
   /** số câu Phần III lưới tô cần đọc (0 / không có = không đọc Phần III) */
   n3?: number
+  /** đọc vùng tô Số báo danh + Mã đề (part 4) nếu mẫu phiếu có */
+  ids?: boolean
 }
 
 /** Đáp số hợp lệ ghép từ lưới tô: số nguyên hoặc thập phân dấu phẩy, có thể có dấu trừ */
@@ -1248,7 +1258,7 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
   const scale = t.kind === 'grid' ? pxPerUnit : Math.min(12 / Math.min(R0, ...t.rows.map((r) => r.r ?? R0)), pxPerUnit * 1.5)
 
   const n3 = opt.n3 ?? 0
-  const used = t.rows.filter((r) => (r.part === 1 ? r.q <= opt.n1 : r.part === 2 ? r.q <= opt.n2 : r.q <= n3))
+  const used = t.rows.filter((r) => (r.part === 1 ? r.q <= opt.n1 : r.part === 2 ? r.q <= opt.n2 : r.part === 4 ? !!opt.ids : r.q <= n3))
   const blocks = new Map<string, BubbleRow[]>()
   for (const r of t.rows) {
     if (!blocks.has(r.block)) blocks.set(r.block, [])
@@ -1372,8 +1382,10 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
   }
   const r1 = riseOfPart(1),
     r2 = riseOfPart(2),
-    r3 = riseOfPart(3)
-  const sheetRiseOf = (part: number) => (part === 1 ? r1 ?? r2 ?? r3 : part === 2 ? r2 ?? r1 ?? r3 : r3 ?? r1 ?? r2) ?? 0.5
+    r3 = riseOfPart(3),
+    r4 = riseOfPart(4)
+  const sheetRiseOf = (part: number) =>
+    (part === 1 ? r1 ?? r2 ?? r3 : part === 2 ? r2 ?? r1 ?? r3 : part === 4 ? r4 ?? r1 ?? r2 : r3 ?? r1 ?? r2) ?? 0.5
 
   // Độ rõ viền ô trống ở vị trí đã dò (căn đúng: viền rõ; lệch hàng/cột: gần như mất viền)
   const emptyRings = detail
@@ -1395,7 +1407,7 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
   const flags: Record<string, string> = {}
   const LET = ['A', 'B', 'C', 'D']
   detail.forEach((d, k) => {
-    if (d.row.part === 3) return // Phần III quyết định riêng bên dưới
+    if (d.row.part === 3 || d.row.part === 4) return // Phần III, SBD/Mã đề quyết định riêng bên dưới
     const { row, scores } = d
     const name = (i: number) => (row.part === 1 ? LET[i] : i === 0 ? 'Đúng' : 'Sai')
     const order = scores.map((v, i) => ({ v, i })).sort((a, b) => b.v - a.v)
@@ -1542,7 +1554,67 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
       for (const r of list) r.d.flagged = true
     }
   }
-  return { p1, p2, p3, flags, detail, H, quality, inkLevel }
+
+  // ---------- SỐ BÁO DANH / MÃ ĐỀ (vùng tô chữ số, mỗi cột 1 chữ số) ----------
+  // Cùng tiêu chí "tô rõ" như Phần III. Kết quả ghép các cột đã tô từ trái sang; tô đúp / cột không liền -> không tự điền.
+  let ids: BubbleRead['ids']
+  if (opt.ids && detail.some((d) => d.row.part === 4)) {
+    ids = { sbd: null, made: null, notes: {} }
+    const groups = new Map<number, { d: Det; chosen: number | null; multi: number[]; faint: number | null }[]>()
+    detail.forEach((d, k) => {
+      if (d.row.part !== 4) return
+      const order = d.scores.map((v, i) => ({ v, i })).sort((a, b) => b.v - a.v)
+      const top = order[0],
+        second = order[1]
+      const rowMin = order[order.length - 1].v
+      const base = Math.min(baseOf[k].b, rowMin)
+      const spread = Math.min(0.05, baseOf[k].spread)
+      const rise = top.v - base
+      const sr = sheetRiseOf(4)
+      const strongInk = rise >= Math.max(0.15, 4 * spread) && top.v >= hiGlobal * 0.75
+      const strongLight = rise >= Math.max(0.08, 5 * spread, 0.45 * sr)
+      const strong = strongInk || strongLight
+      const minGap = strongInk ? Math.max(0.12, 0.35 * rise) : Math.max(0.06, 0.5 * rise)
+      const thr = Math.min(Math.max(0.15, 4 * spread), Math.max(0.08, 5 * spread, 0.45 * sr))
+      const res = { d, chosen: null as number | null, multi: [] as number[], faint: null as number | null }
+      if (strong && top.v - second.v >= minGap) res.chosen = top.i
+      else if (strong) {
+        const many = order.filter((o) => o.v - base >= thr && top.v - o.v < minGap).map((o) => o.i)
+        res.multi = many.length >= 2 ? many : [top.i, second.i]
+      } else if (rowMin - baseOf[k].b >= 0.15 && rowMin >= hiGlobal * 0.75) res.multi = order.map((o) => o.i)
+      else if (rise >= Math.max(0.06, 2.5 * spread)) res.faint = top.i
+      d.chosen = res.chosen
+      d.marks = res.chosen !== null ? [res.chosen] : res.multi
+      if (!groups.has(d.row.q)) groups.set(d.row.q, [])
+      groups.get(d.row.q)!.push(res)
+    })
+    for (const [q, list] of groups) {
+      list.sort((a, b) => (a.d.row.col ?? 0) - (b.d.row.col ?? 0))
+      const what = q === 1 ? 'SBD' : 'Mã đề'
+      const ch = (r: (typeof list)[number], i: number) => r.d.row.chars?.[i] ?? String(i)
+      const notes: string[] = []
+      for (const r of list) {
+        const c = (r.d.row.col ?? 0) + 1
+        if (r.multi.length >= 2) notes.push(`${what}: cột ${c} tô ${r.multi.length} ô (${r.multi.map((i) => ch(r, i)).join(', ')})`)
+        else if (r.faint !== null) notes.push(`${what}: cột ${c} ô ${ch(r, r.faint)} tô mờ — chưa chắc`)
+      }
+      const filled = list.filter((r) => r.chosen !== null)
+      const idx = filled.map((r) => r.d.row.col ?? 0)
+      if (!filled.length && !notes.length) notes.push(`Không thấy tô ${what}`)
+      if (!list.some((r) => r.multi.length) && idx.some((c, i) => i > 0 && c !== idx[i - 1] + 1)) notes.push(`${what}: các cột tô không liền nhau — kiểm tra lại`)
+      const value = filled.map((r) => ch(r, r.chosen!)).join('')
+      const ok = !notes.length && !!value
+      if (q === 1) {
+        ids.sbd = ok ? value : null
+        if (notes.length) ids.notes.sbd = notes.join('; ')
+      } else {
+        ids.made = ok ? value : null
+        if (notes.length) ids.notes.made = notes.join('; ')
+      }
+      if (notes.length) for (const r of list) if (r.multi.length || r.faint !== null) r.d.flagged = true
+    }
+  }
+  return { p1, p2, p3, ids, flags, detail, H, quality, inkLevel }
 }
 
 /**

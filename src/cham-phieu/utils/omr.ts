@@ -21,6 +21,7 @@ import {
   resolveClassPaper,
   schoolTemplate,
 } from './sheetTemplates'
+import { SCHOOL_FORM_LIMITS, schoolFormTemplate } from './schoolForm'
 
 // ---------------- KIỂU DỮ LIỆU ----------------
 
@@ -57,11 +58,22 @@ export interface PaperConfig {
    * Phiếu trường, phiếu 35 câu không dùng trường này.
    */
   p3Mode?: 'bubble' | 'write'
+  /**
+   * Mẫu phiếu do web tạo (chỉ khi sheet = 'class'): 'school' = PHIẾU CHUẨN DẠNG TRƯỜNG (bố cục + toạ độ ô của phiếu trường,
+   * 40 – 6 – 8 câu, 4 mốc góc ngoài, vùng tô SBD + Mã đề, Phần III ô viết đáp số); không có = mẫu web theo đúng số câu của đề.
+   */
+  form?: 'school'
 }
+
+/** Đợt chấm dùng mẫu "Phiếu chuẩn dạng trường" do web tạo */
+export function isSchoolForm(cfg: PaperConfig): boolean {
+  return cfg.sheet === 'class' && cfg.form === 'school'
+}
+export { SCHOOL_FORM_LIMITS }
 
 /** Phiếu lớp có Phần III dạng lưới tô ô (đọc bằng máy, không gửi AI) */
 export function p3Bubble(cfg: PaperConfig): boolean {
-  return cfg.sheet === 'class' && cfg.p3Mode === 'bubble' && cfg.n3 > 0
+  return cfg.sheet === 'class' && !isSchoolForm(cfg) && cfg.p3Mode === 'bubble' && cfg.n3 > 0
 }
 
 /** Số câu + kiểu Phần III để dựng bố cục phiếu lớp */
@@ -119,6 +131,8 @@ export interface ReadResult {
   maPhach?: string
   soPhach?: string
   stt?: string
+  /** Số báo danh máy đọc từ vùng tô (phiếu chuẩn dạng trường); '' = không đọc chắc được */
+  sbd?: string
   /** Ảnh phiếu đã nắn thẳng, vẽ sẵn ô máy đọc được (để giáo viên đối chiếu) */
   overlay?: string
   /** Ảnh phiếu đã nắn thẳng, CHƯA vẽ gì (để vẽ lại lớp chấm đúng/sai theo đáp án) */
@@ -133,7 +147,8 @@ export interface OverlayGeo {
   h: number
   rows: {
     id: CellId
-    part: 1 | 2 | 3
+    /** 4 = cột tô Số báo danh / Mã đề (phiếu chuẩn dạng trường) — chỉ để hiển thị, không chấm */
+    part: 1 | 2 | 3 | 4
     centers: Pt[]
     r: number
     chosen: number | null
@@ -780,6 +795,7 @@ export function isBubbleSheet(cfg: PaperConfig): boolean {
 export function templateFor(cfg: PaperConfig): SheetTemplate {
   if (cfg.sheet === 'school') return schoolTemplate()
   if (cfg.sheet === 'grid35') return grid35Template()
+  if (isSchoolForm(cfg)) return schoolFormTemplate()
   return classLayout(classCounts(cfg), cfg.paper, cfg.bigBubbles).template
 }
 
@@ -856,7 +872,24 @@ function mismatchHint(g: Gray, cfg: PaperConfig): string {
   const SCHOOL = 'PHIẾU CỦA TRƯỜNG (40 – 6 – 8 câu, có 6 ô vuông đen)'
   const G35 = 'PHIẾU 35 CÂU (chữ A B C D trong ô, không có ô vuông đen)'
   const go = (name: string) => `Bấm "Đổi loại phiếu" ở đầu trang, chọn ${name}, rồi bấm Đọc lại.`
+  const isSchoolFormImg = () => {
+    try {
+      return readBubbles(g, schoolFormTemplate(), { n1: 1, n2: 0 }).quality >= 0.9
+    } catch {
+      return false
+    }
+  }
+  const SFORM = 'PHIẾU CHUẨN DẠNG TRƯỜNG do web tạo (có vùng tô SBD, Mã đề và 10 ô vuông đen)'
+  if (isSchoolForm(cfg)) {
+    // đợt chấm dùng phiếu chuẩn dạng trường nhưng ảnh là phiếu khác
+    if (isSchool())
+      return 'Thấy Phần I, II đúng bố cục phiếu trường nhưng KHÔNG thấy đủ 4 ô vuông đen ở 4 góc ngoài của phiếu chuẩn dạng trường. Nếu là phiếu chuẩn dạng trường do web in: chụp lại lọt trọn từ ô Họ tên / SBD đến hết Phần III. Nếu là phiếu in sẵn của trường: bấm "Đổi loại phiếu" ở đầu trang, chọn phiếu của trường rồi bấm Đọc lại.'
+    if (isGrid35()) return `Ảnh này là ${G35}, nhưng đợt chấm đang dùng mẫu "Phiếu chuẩn dạng trường". ${go('phiếu 35 câu')}`
+    return 'Ảnh không khớp mẫu "Phiếu chuẩn dạng trường": hãy chụp lọt đủ 4 ô vuông đen ở 4 góc khung chấm (trên ô Họ tên và dưới Phần III), thẳng, rõ nét.'
+  }
   if (cfg.sheet === 'class') {
+    if (isSchoolFormImg())
+      return `Ảnh này là ${SFORM}, nhưng đợt chấm đang dùng mẫu phiếu web theo số câu. Đổi "Mẫu phiếu" ở đầu trang sang "Phiếu chuẩn dạng trường" rồi bấm Đọc lại.`
     // phiếu web tạo nhưng in theo KHỔ khác (nửa trang / 1 trang / ô lớn) với khổ đợt chấm đang dùng
     const counts = classCounts(cfg)
     const cur = resolveClassPaper(counts, cfg.paper, cfg.bigBubbles)
@@ -943,20 +976,27 @@ function overlayImage(g: Gray, br: BubbleRead, t: SheetTemplate): { overlay: str
     w: c.width,
     h: c.height,
     rows: br.detail.map((d) => ({
-      id: d.row.part === 1 ? `1.${d.row.q}` : d.row.part === 2 ? `2.${d.row.q}${'abcd'[d.row.sub ?? 0]}` : `3.${d.row.q}`,
+      id:
+        d.row.part === 1
+          ? `1.${d.row.q}`
+          : d.row.part === 2
+            ? `2.${d.row.q}${'abcd'[d.row.sub ?? 0]}`
+            : d.row.part === 4
+              ? `${d.row.q === 1 ? 'sbd' : 'made'}.${d.row.col ?? 0}`
+              : `3.${d.row.q}`,
       part: d.row.part,
       centers: d.centers.map((p) => ({ x: X(p.x), y: Y(p.y) })),
       r: (d.row.r ?? t.bubbleR) * scale,
       chosen: d.chosen,
       flagged: d.flagged,
-      ...(d.row.part === 3 ? { col: d.row.col, chars: d.row.chars, marks: d.marks || [] } : {}),
+      ...(d.row.part === 3 || d.row.part === 4 ? { col: d.row.col, chars: d.row.chars, marks: d.marks || [] } : {}),
     })),
     p3: (t.p3Boxes || []).map((b) => ({ q: b.q, x: X(b.x), y: Y(b.y), w: b.w * scale, h: b.h * scale })),
     p3Mode: t.p3Grid ? 'grid' : 'box',
     ...(t.p3Grid ? { p3Read: br.p3 } : {}),
   }
   for (const d of br.detail) {
-    if (d.row.part === 3) {
+    if (d.row.part === 3 || d.row.part === 4) {
       // Phần III lưới tô: vòng xanh quanh ô máy đọc được; cột tô đúp -> vòng cam quanh các ô bị tô
       const R = (d.row.r ?? t.bubbleR) * scale
       for (const i of d.marks || []) {
@@ -1079,7 +1119,7 @@ export async function readBubbleSheet(
   const g = rgbaToGray(rgba, w, h, 2200)
   let br: BubbleRead
   try {
-    br = readBubbles(g, t, { n1: cfg.n1, n2: cfg.n2, n3: gridP3 ? cfg.n3 : 0 })
+    br = readBubbles(g, t, { n1: cfg.n1, n2: cfg.n2, n3: gridP3 ? cfg.n3 : 0, ids: isSchoolForm(cfg) })
   } catch (e) {
     if (e instanceof OmrError) throw new Error(mismatchHint(g, cfg) || e.message)
     throw e
@@ -1148,21 +1188,38 @@ export async function readBubbleSheet(
   if (fields) {
     if (withP3) answers.p3 = fields.p3
     Object.assign(flags, fields.flags)
-  } else {
+  }
+  // Phiếu chuẩn dạng trường: SỐ BÁO DANH và MÃ ĐỀ đọc từ vùng tô (xử lý ảnh) — ưu tiên hơn chữ viết tay;
+  // tô không rõ thì dùng chữ viết (AI) và tô vàng; tô rõ nhưng khác chữ viết -> vẫn lấy ô tô, tô vàng để đối chiếu.
+  let maDeIds = ''
+  let sttIds = ''
+  if (br.ids) {
+    const written = (fields?.maDe || '').replace(/\s+/g, '')
+    if (br.ids.made) {
+      maDeIds = br.ids.made
+      if (written && written !== br.ids.made && String(Number(written)) !== String(Number(br.ids.made)))
+        flags['made'] = `Mã đề tô (${br.ids.made}) khác mã đề viết tay (${written}) — kiểm tra lại`
+      else delete flags['made']
+    } else if (br.ids.notes.made) flags['made'] = `${br.ids.notes.made}${written ? ` — tạm lấy mã đề viết tay (${written})` : ''}`
+    if (br.ids.sbd) sttIds = String(Number(br.ids.sbd))
+    else if (br.ids.notes.sbd) flags['name'] = flags['name'] ? `${flags['name']}; ${br.ids.notes.sbd}` : br.ids.notes.sbd
+  }
+  if (!fields) {
     const done = gridP3 ? 'Phần I, II, III (ô tô)' : cfg.n2 ? 'Phần I, II' : 'Phần trắc nghiệm'
     flags['ai'] = `Chưa đọc được phần viết tay (mã đề${cfg.sheet === 'class' ? ', họ tên' : ', phách'}${withP3 ? ', Phần III' : ''}): ${aiError.replace(/\.+$/, '')}. ${done} vẫn đã đọc xong — cô nhập tay phần còn lại hoặc bấm Đọc lại sau.`
   }
   return {
     name: fields?.name || '',
     classLabel: fields?.classLabel || '',
-    maDe: fields?.maDe || '',
+    maDe: maDeIds || fields?.maDe || '',
     maPhach: fields?.maPhach || '',
     soPhach: fields?.soPhach || '',
-    stt: fields?.stt || '',
+    stt: sttIds || fields?.stt || '',
+    ...(br.ids ? { sbd: br.ids.sbd || '' } : {}),
     answers,
     flags,
     note: fields?.note || '',
-    model: (gridP3 ? 'Ô tô (cả Phần III): xử lý ảnh' : 'Ô tô: xử lý ảnh') + (fields ? ` · Chữ viết: ${fields.model}` : ''),
+    model: (gridP3 ? 'Ô tô (cả Phần III): xử lý ảnh' : br.ids ? 'Ô tô (cả SBD, mã đề): xử lý ảnh' : 'Ô tô: xử lý ảnh') + (fields ? ` · Chữ viết: ${fields.model}` : ''),
     overlay: ov.overlay,
     overlayBase: ov.base,
     overlayGeo: ov.geo,

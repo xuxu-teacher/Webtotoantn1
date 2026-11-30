@@ -24,6 +24,8 @@ import {
   unfillableP3Keys,
   p3Bubble,
   isBubbleSheet,
+  isSchoolForm,
+  SCHOOL_FORM_LIMITS,
   keyIsComplete,
   KeyTableItem,
   normalizeConfig,
@@ -45,7 +47,8 @@ import {
   stripVN,
   tfLabel,
 } from '../utils/omr'
-import { downloadSheetPdf, openPrintSheets } from '../utils/printSheets'
+import { downloadSheetDocx, downloadSheetPdf, openPrintSheets } from '../utils/printSheets'
+import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFields'
 import { GRID35_LIMITS, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
 import { renderGradedOverlay } from '../utils/overlay'
 import GradedImage from '../components/GradedImage'
@@ -315,7 +318,7 @@ export default function TeacherPaperGradingDetail() {
   const [loadError, setLoadError] = useState('')
   const [tab, setTab] = useState<'key' | 'grade' | 'result'>('key')
   const [rescoring, setRescoring] = useState(false)
-  const [pdfBusy, setPdfBusy] = useState(false)
+  const [pdfBusy, setPdfBusy] = useState<'' | 'pdf' | 'docx'>('')
   // số phiếu đang chờ rà (có cảnh báo) trong hàng đợi chấm
   const [queueStats, setQueueStats] = useState({ review: 0, warn: 0, waiting: 0 })
   // bấm "Quét bài" -> mở camera ở tab Chấm phiếu
@@ -323,6 +326,9 @@ export default function TeacherPaperGradingDetail() {
   // mã đề cần nhập đáp án (bấm từ tab Chấm phiếu) -> tab Đáp án mở sẵn ô nhập với mã này
   const [wantKey, setWantKey] = useState<{ maDe: string; n: number } | null>(null)
   const firstLoad = useRef(true)
+  // tiêu đề in trên "Phiếu chuẩn dạng trường" (tên trường, kỳ thi, môn, thời gian)
+  const [header, setHeader] = useSheetHeader(batchId || 'new', batch?.title || '')
+  const [showHeader, setShowHeader] = useState(false)
 
   const cfg = batch?.config
 
@@ -447,14 +453,41 @@ export default function TeacherPaperGradingDetail() {
     if (to === 'class' && !fitsA4(asClass)) return alert('Đề quá dài, phiếu không vừa 1 trang A4.')
     const next: PaperConfig =
       to === 'class'
-        ? { ...asClass, sheet: 'class', identity: 'name', paper: fitsHalfA4(asClass) ? 'A5' : 'A4', bigBubbles: !fitsHalfA4(asClass), parts: undefined }
-        : { ...cfg, sheet: to, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: to === 'school' ? cfg.parts || 'all' : undefined, p3Mode: undefined }
+        ? { ...asClass, sheet: 'class', identity: 'name', paper: fitsHalfA4(asClass) ? 'A5' : 'A4', bigBubbles: !fitsHalfA4(asClass), parts: undefined, form: undefined }
+        : { ...cfg, sheet: to, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: to === 'school' ? cfg.parts || 'all' : undefined, p3Mode: undefined, form: undefined }
     await saveConfig(next)
+  }
+
+  /**
+   * Đổi mẫu phiếu web tạo: theo số câu <-> "Phiếu chuẩn dạng trường". Chỉ khi chưa lưu phiếu nào
+   * (Phần III đổi kiểu: lưới tô <-> ô viết đáp số; phiếu đã in theo mẫu cũ sẽ không quét được).
+   */
+  async function changeForm(school: boolean) {
+    if (!cfg || cfg.sheet !== 'class' || school === isSchoolForm(cfg)) return
+    if (sheets.length) return alert('Đợt chấm đã có phiếu được lưu nên không đổi mẫu phiếu được. Hãy tạo đợt chấm mới.')
+    if (school) {
+      const L = SCHOOL_FORM_LIMITS
+      if (cfg.n1 > L.n1 || cfg.n2 > L.n2 || cfg.n3 > L.n3)
+        return alert(`Phiếu chuẩn dạng trường chỉ có ${L.n1} – ${L.n2} – ${L.n3} câu, đợt chấm này có ${cfg.n1} – ${cfg.n2} – ${cfg.n3} câu.`)
+      if (!confirm('Đổi sang "Phiếu chuẩn dạng trường"? Phiếu đã in theo mẫu web cũ sẽ KHÔNG quét được với mẫu mới.')) return
+      return void saveConfig({ ...cfg, form: 'school', paper: 'A4', bigBubbles: undefined, p3Mode: 'write' })
+    }
+    const next: PaperConfig = { ...cfg, form: undefined, p3Mode: 'bubble' }
+    if (cfg.n3 > P3_GRID_MAX) return alert(`Mẫu web theo số câu: Phần III (lưới tô ô) tối đa ${P3_GRID_MAX} câu, đợt chấm này có ${cfg.n3} câu.`)
+    if (!fitsA4(next)) return alert('Đề quá dài, phiếu không vừa 1 trang A4.')
+    const bad = keys.filter((k) => unfillableP3Keys(k.answers, next).length)
+    if (bad.length)
+      return alert(
+        `Đáp án Phần III của mã ${bad.map((k) => k.ma_de).join(', ')} không tô được trên lưới tô ô (phân số / quá 4 ký tự) — sửa đáp án trước khi đổi mẫu.`,
+      )
+    if (!confirm('Đổi về mẫu web theo số câu? Phiếu chuẩn dạng trường đã in sẽ KHÔNG quét được nữa.')) return
+    const half = fitsHalfA4(next)
+    await saveConfig({ ...next, paper: half ? 'A5' : 'A4', bigBubbles: !half })
   }
 
   /** Đổi khổ phiếu lớp (nửa trang / 1 trang). Đổi được bất cứ lúc nào — điểm đã lưu không đổi */
   async function changePaper(p: 'A5' | 'A4') {
-    if (!cfg || cfg.sheet !== 'class') return
+    if (!cfg || cfg.sheet !== 'class' || isSchoolForm(cfg)) return
     const cur = cfg.paper === 'A5' ? 'A5' : 'A4'
     if (p === cur) return
     if (p === 'A5' && !fitsHalfA4(cfg))
@@ -476,17 +509,20 @@ export default function TeacherPaperGradingDetail() {
     if (ok && keys.length) alert('Đã bật Phần III. Hãy bổ sung đáp án Phần III cho từng mã đề ở tab "1. Đáp án" trước khi chấm.')
   }
 
-  async function pdf() {
+  async function pdf(kind: 'pdf' | 'docx' = 'pdf') {
     if (!cfg || !batch) return
-    setPdfBusy(true)
+    setPdfBusy(kind)
     try {
-      await downloadSheetPdf(cfg, batch.title)
+      const h = isSchoolForm(cfg) ? header : undefined
+      if (kind === 'docx') await downloadSheetDocx(cfg, batch.title, h)
+      else await downloadSheetPdf(cfg, batch.title, h)
     } catch (e) {
       alert((e as Error).message)
     } finally {
-      setPdfBusy(false)
+      setPdfBusy('')
     }
   }
+  const sForm = isSchoolForm(cfg)
 
   const tabBtn = (t: typeof tab, label: string, count?: number) => (
     <button type="button" className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
@@ -500,7 +536,9 @@ export default function TeacherPaperGradingDetail() {
       : cfg.sheet === 'grid35'
         ? 'Phiếu 35 câu (phách)'
         : cfg.sheet === 'class'
-          ? 'Phiếu tô ô do web tạo'
+          ? sForm
+            ? 'Phiếu chuẩn dạng trường (web tạo)'
+            : 'Phiếu tô ô do web tạo'
           : 'Phiếu viết tay (kiểu cũ)'
   const incompleteKeys = keys.filter((k) => !keyIsComplete(k.answers, cfg))
 
@@ -514,7 +552,9 @@ export default function TeacherPaperGradingDetail() {
           <h1 style={{ marginBottom: 6 }}>{batch.title}</h1>
           <div className="toolbar" style={{ gap: 6 }}>
             <span className="badge">{sheetName}</span>
-            {cfg.sheet === 'class' && <span className="badge gray">{describeClassPaper(cfg, cfg.paper, cfg.bigBubbles)}</span>}
+            {cfg.sheet === 'class' && (
+              <span className="badge gray">{sForm ? '1 trang A4 · có SBD + Mã đề' : describeClassPaper(cfg, cfg.paper, cfg.bigBubbles)}</span>
+            )}
             <span className="badge gray">
               P1: {cfg.n1} × {cfg.p1}đ
             </span>
@@ -553,22 +593,31 @@ export default function TeacherPaperGradingDetail() {
           </span>
         </button>
         {cfg.sheet === 'class' && (
-          <button type="button" className="qa violet" onClick={pdf} disabled={pdfBusy}>
+          <button type="button" className="qa violet" onClick={() => pdf('pdf')} disabled={!!pdfBusy}>
             <span className="ico">⬇</span>
             <span>
-              {pdfBusy ? 'Đang tạo PDF…' : 'Tải phiếu (PDF)'}
+              {pdfBusy === 'pdf' ? 'Đang tạo PDF…' : 'Tải phiếu (PDF)'}
               <small>
                 <a
                   href="#"
                   onClick={(e) => {
                     e.preventDefault()
                     e.stopPropagation()
-                    openPrintSheets(cfg, batch.title)
+                    openPrintSheets(cfg, batch.title, sForm ? header : undefined)
                   }}
                 >
                   hoặc 🖨 in trực tiếp
                 </a>
               </small>
+            </span>
+          </button>
+        )}
+        {sForm && (
+          <button type="button" className="qa" onClick={() => pdf('docx')} disabled={!!pdfBusy}>
+            <span className="ico">📝</span>
+            <span>
+              {pdfBusy === 'docx' ? 'Đang tạo Word…' : 'Tải phiếu (Word)'}
+              <small>Sửa tiêu đề · khung chấm khoá tỉ lệ</small>
             </span>
           </button>
         )}
@@ -647,6 +696,30 @@ export default function TeacherPaperGradingDetail() {
           )}
           {cfg.sheet === 'class' && (
             <span className="small">
+              Mẫu phiếu:{' '}
+              <span className="seg small">
+                <button type="button" className={!sForm ? 'on' : ''} disabled={!!sheets.length} onClick={() => changeForm(false)}>
+                  Theo số câu
+                </button>
+                <button
+                  type="button"
+                  className={sForm ? 'on' : ''}
+                  disabled={!!sheets.length}
+                  title="Bố cục phiếu trường 40 – 6 – 8 câu, có vùng tô SBD + Mã đề"
+                  onClick={() => changeForm(true)}
+                >
+                  Chuẩn dạng trường
+                </button>
+              </span>
+              {sForm && (
+                <button type="button" className="btn ghost sm" style={{ marginLeft: 8 }} onClick={() => setShowHeader((v) => !v)}>
+                  ✎ Tiêu đề phiếu
+                </button>
+              )}
+            </span>
+          )}
+          {cfg.sheet === 'class' && !sForm && (
+            <span className="small">
               Khổ phiếu:{' '}
               <span className="seg small">
                 <button type="button" className={cfg.paper === 'A5' ? 'on' : ''} disabled={!fitsHalfA4(cfg)} onClick={() => changePaper('A5')}>
@@ -685,6 +758,11 @@ export default function TeacherPaperGradingDetail() {
             </select>
           )}
         </div>
+        {sForm && showHeader && (
+          <div style={{ marginTop: 10 }}>
+            <SheetHeaderFields value={header} onChange={setHeader} />
+          </div>
+        )}
       </div>
 
       <div className="tabs">
@@ -1305,9 +1383,20 @@ function GradeSection(props: {
             if (byStt && nameSimilarity(r.name, byStt.full_name) >= 0.6)
               match = { ...match, student: byStt, sure: true, candidates: [byStt, ...match.candidates.filter((x) => x.id !== byStt.id)] }
           }
+          // Phiếu chuẩn dạng trường: SBD máy đọc từ ô tô -> gợi ý học sinh theo STT khi chưa khớp được họ tên (vẫn để cô xác nhận)
+          let bySbd = ''
+          if (rs.length && r.sbd && !match?.student) {
+            const st = rs.find((x) => x.stt === Number(r.sbd)) || (rs.some((x) => x.stt) ? undefined : rs[Number(r.sbd) - 1])
+            if (st) {
+              match = { student: st, score: 0.5, sure: false, candidates: [st, ...rs.filter((x) => x.id !== st.id)] }
+              bySbd = ` — máy gợi ý theo SBD ${r.sbd}`
+            }
+          }
           if (match?.student) studentId = match.student.id
           if (rs.length && !match?.sure)
-            flags['name'] = flags['name'] || (r.name ? `Đọc được "${r.name}" — chưa chắc là học sinh nào, hãy chọn lại` : 'Không đọc được họ tên')
+            flags['name'] =
+              flags['name'] ||
+              (r.name ? `Đọc được "${r.name}" — chưa chắc là học sinh nào, hãy chọn lại${bySbd}` : `Không đọc được họ tên${bySbd}`)
           else if (rs.length && match?.sure) delete flags['name']
           if (!rs.length && !r.name) flags['name'] = 'Không đọc được họ tên'
         }
@@ -1825,7 +1914,12 @@ function QueueCard(props: {
                       Học sinh này đã có phiếu lưu trước đó ({already.score}đ) — lưu sẽ hỏi ghi đè.
                     </p>
                   )}
-                  {it.read?.stt && <p style={{ fontSize: 12, color: 'var(--muted)', margin: '2px 0 0' }}>Phiếu ghi STT: {it.read.stt}{it.read.classLabel ? ` · Lớp: ${it.read.classLabel}` : ''}</p>}
+                  {it.read?.stt && (
+                    <p style={{ fontSize: 12, color: 'var(--muted)', margin: '2px 0 0' }}>
+                      {it.read.sbd ? `Phiếu tô SBD: ${it.read.sbd}` : `Phiếu ghi STT: ${it.read.stt}`}
+                      {it.read.classLabel ? ` · Lớp: ${it.read.classLabel}` : ''}
+                    </p>
+                  )}
                 </div>
                 )}
                 <div style={{ width: 210 }}>
