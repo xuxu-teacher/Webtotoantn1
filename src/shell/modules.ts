@@ -87,8 +87,7 @@ export const MODULES: AppModule[] = [
     path: '/thi-thu',
     group: 'kiem-tra',
     icon: 'clock',
-    status: 'soon',
-    phase: 'Đợt 4',
+    status: 'ready',
     keywords: ['thi thử', 'thi online', 'luyện thi', 'phòng thi', 'đề thi', 'thithu', 'xuxu', 'đa môn'],
   },
   {

@@ -209,6 +209,9 @@ export default function Landing() {
               </a>
             )}
           </p>
+          <p className="ld-switch">
+            Học sinh thi thử? <a href="/thi">Vào phòng thi bằng mã →</a>
+          </p>
         </section>
       </main>
       <footer className="ld-foot">© {new Date().getFullYear()} Tổ Toán – THPT Số 1 Tư Nghĩa</footer>

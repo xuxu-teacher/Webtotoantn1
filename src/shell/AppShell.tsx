@@ -49,6 +49,7 @@ function TopNav() {
           </NavLink>
           <NavLink to="/khbd">Soạn KHBD</NavLink>
           <NavLink to="/cham-phieu">Chấm phiếu</NavLink>
+          <NavLink to="/thi-thu">Thi thử</NavLink>
           <a href="/bang-giang/">Bảng giảng</a>
         </nav>
       )}

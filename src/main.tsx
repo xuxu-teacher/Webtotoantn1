@@ -5,12 +5,14 @@ import App from './App';
 import './index.css';
 import './shell/theme.css';
 import { AuthProvider } from './cham-phieu/auth';
-import { ComingSoon, FullPage, Loading, RequireTeacher, RootGate } from './shell/AppShell';
+import { FullPage, Loading, RequireTeacher, RootGate } from './shell/AppShell';
 import Dashboard from './shell/Dashboard';
 
 // Phần Chấm phiếu chỉ tải khi mở /cham-phieu — các trang khác không nặng thêm
 const PaperApp = lazy(() => import('./cham-phieu/PaperApp'));
 const KhbdStudio = lazy(() => import('./khbd/KhbdStudio'));
+const ThiThuApp = lazy(() => import('./thithu/ThiThuApp'));
+const StudentApp = lazy(() => import('./thithu/StudentApp'));
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -48,16 +50,26 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             {/* Bảng giảng Toán là ứng dụng riêng (viết tay, chạy được không cần mạng) ở /bang-giang/ — mở cả trang */}
             <Route path="/bang-giang" element={<FullPage to="/bang-giang/" />} />
             <Route
-              path="/thi-thu"
+              path="/thi-thu/*"
               element={
-                <ComingSoon
-                  title="Thi thử trực tuyến đa môn"
-                  phase="Đợt 4"
-                  desc="Tạo đề theo môn và khối lớp (Phần I, II, III, tự luận), cấp mã phòng thi cho học sinh, thống kê tỉ lệ đúng từng câu. Đang được xây dựng ở đợt 4."
-                />
+                <Suspense fallback={<Loading />}>
+                  <ThiThuApp />
+                </Suspense>
               }
             />
           </Route>
+          {/* Học sinh vào phòng thi bằng mã — KHÔNG cần đăng nhập */}
+          {['/thi', '/thi/:code'].map((p) => (
+            <Route
+              key={p}
+              path={p}
+              element={
+                <Suspense fallback={<Loading />}>
+                  <StudentApp />
+                </Suspense>
+              }
+            />
+          ))}
           <Route path="/noterenderer" element={<FullPage to="/bang-giang/" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
