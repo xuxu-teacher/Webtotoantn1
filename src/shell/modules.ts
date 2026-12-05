@@ -92,13 +92,13 @@ export const MODULES: AppModule[] = [
   },
   {
     id: 'bang-giang',
-    title: 'Bảng giảng Toán',
+    title: 'Bảng viết đa năng',
     desc: 'Sổ tay viết tay (trước là NoteRenderer): nét mượt, 5 nấc độ dày, hình học, đồ thị, máy tính bố cục fx-580VN X.',
     path: '/bang-giang/',
     group: 'tien-ich',
     icon: 'pen',
     status: 'ready',
-    keywords: ['noterenderer', 'note renderer', 'bảng giảng', 'sổ tay', 'viết tay', 'bảng', 'casio', '580', 'máy tính', 'bút'],
+    keywords: ['noterenderer', 'note renderer', 'bảng viết', 'đa năng', 'bảng giảng', 'bảng giảng toán', 'sổ tay', 'viết tay', 'bảng', 'casio', '580', 'máy tính', 'bút'],
   },
   {
     id: 'quan-tri',

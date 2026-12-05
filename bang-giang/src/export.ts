@@ -44,8 +44,8 @@ export async function exportPdf(pages: Page[], onProgress?: (i: number, n: numbe
     pg.drawImage(img, { x: 0, y: 0, width: wPt, height: hPt });
   }
   onProgress?.(pages.length, pages.length);
-  pdf.setProducer('Bảng giảng Toán');
-  pdf.setCreator('Bảng giảng Toán – Tổ Toán THPT Số 1 Tư Nghĩa');
+  pdf.setProducer('Bảng viết đa năng');
+  pdf.setCreator('Bảng viết đa năng – Tổ Toán THPT Số 1 Tư Nghĩa');
   const bytes = await pdf.save();
   return new Blob([bytes as BlobPart], { type: 'application/pdf' });
 }

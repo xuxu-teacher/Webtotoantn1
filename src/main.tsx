@@ -47,7 +47,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 </Suspense>
               }
             />
-            {/* Bảng giảng Toán là ứng dụng riêng (viết tay, chạy được không cần mạng) ở /bang-giang/ — mở cả trang */}
+            {/* Bảng viết đa năng là ứng dụng riêng (viết tay, chạy được không cần mạng) ở /bang-giang/ — mở cả trang */}
             <Route path="/bang-giang" element={<FullPage to="/bang-giang/" />} />
             <Route
               path="/thi-thu/*"

@@ -13,7 +13,7 @@ type Mode = 'login' | 'signup' | 'forgot'
 const FEATURES: [string, string, string][] = [
   ['doc', 'Soạn KHBD', 'Giữ nguyên giáo án gốc, tích hợp Năng lực số – An toàn mạng – AI, giáo dục hòa nhập.'],
   ['scan', 'Chấm phiếu OMR', 'Quét ảnh / PDF / camera, phiếu Phần I khung 40 câu, xuất phiếu Word.'],
-  ['pen', 'Bảng giảng Toán', 'Sổ tay viết tay và máy tính mô phỏng CASIO fx-580VN X.'],
+  ['pen', 'Bảng viết đa năng', 'Sổ tay viết tay và máy tính mô phỏng CASIO fx-580VN X.'],
   ['clock', 'Thi thử trực tuyến', 'Đề đa môn theo cấu trúc mới, phòng thi cho học sinh.'],
 ]
 

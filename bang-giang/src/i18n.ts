@@ -5,7 +5,7 @@ export function setLang(l: Lang) { lang = l; document.documentElement.lang = l; 
 export function getLang(): Lang { return lang; }
 
 const D = {
-  appName: ['Bảng giảng Toán', 'Math Teaching Board'],
+  appName: ['Bảng viết đa năng', 'Multi-purpose Board'],
   library: ['Thư viện', 'Library'],
   allNotebooks: ['Tất cả sổ', 'All notebooks'],
   unfiled: ['Chưa xếp dự án', 'No project'],

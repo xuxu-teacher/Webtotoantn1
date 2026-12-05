@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../cham-phieu/auth'
 import Icon from './icons'
+import { ART, CARD_BG } from './DashboardIcons'
 import { GROUPS, MODULES, searchModules } from './modules'
 import type { AppModule } from './modules'
 
@@ -12,28 +13,45 @@ function greeting(): string {
 }
 
 function Card({ m }: { m: AppModule }) {
+  const Art = ART[m.id]
   const body = (
     <>
-      <span className={`db-ic g-${m.group}`}>
-        <Icon name={m.icon} size={24} />
+      <span className="db-ic">
+        <Icon name={m.icon} size={20} stroke={2.2} />
       </span>
-      <span className="db-txt">
-        <b>{m.title}</b>
-        <small>{m.desc}</small>
-      </span>
-      {m.status === 'soon' ? <span className="db-tag soon">{m.phase || 'Sắp có'}</span> : <span className="db-go">→</span>}
+      <b className="db-name">{m.title}</b>
+      {m.status === 'soon' && <span className="db-tag soon">{m.phase || 'Sắp có'}</span>}
+      {Art && (
+        <span className="db-art" aria-hidden="true">
+          <Art />
+        </span>
+      )}
     </>
   )
+  const props = { className: `db-card ${m.status}`, title: m.desc, style: { background: CARD_BG[m.id] || '#fff' } }
   if (m.path.endsWith('/') && m.path !== '/')
     return (
-      <a href={m.path} className={`db-card ${m.status}`}>
+      <a href={m.path} {...props}>
         {body}
       </a>
     )
   return (
-    <Link to={m.path} className={`db-card ${m.status}`}>
+    <Link to={m.path} {...props}>
       {body}
     </Link>
+  )
+}
+
+function Group({ id, title, items }: { id: string; title: string; items: AppModule[] }) {
+  return (
+    <section className={`db-group g-${id}`}>
+      <h2>{title}</h2>
+      <div className="db-grid">
+        {items.map((m) => (
+          <Card key={m.id} m={m} />
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -94,7 +112,7 @@ export default function Dashboard() {
             Kết quả cho “{q}” <span>{found.length}</span>
           </h2>
           {found.length ? (
-            <div className="db-grid">
+            <div className="db-grid db-found">
               {found.map((m) => (
                 <Card key={m.id} m={m} />
               ))}
@@ -104,20 +122,19 @@ export default function Dashboard() {
           )}
         </section>
       ) : (
-        GROUPS.map((g) => {
-          const items = visible.filter((m) => m.group === g.id)
-          if (!items.length) return null
-          return (
-            <section className="db-group" key={g.id}>
-              <h2>{g.title}</h2>
-              <div className="db-grid">
-                {items.map((m) => (
-                  <Card key={m.id} m={m} />
-                ))}
-              </div>
-            </section>
-          )
-        })
+        <>
+          {GROUPS.filter((g) => g.id === 'soan-giang' || g.id === 'kiem-tra').map((g) => {
+            const items = visible.filter((m) => m.group === g.id)
+            return items.length ? <Group key={g.id} id={g.id} title={g.title} items={items} /> : null
+          })}
+          {/* Tiện ích dạy học + Quản trị: xếp cùng một hàng trên máy tính */}
+          <div className="db-pair">
+            {GROUPS.filter((g) => g.id === 'tien-ich' || g.id === 'quan-tri').map((g) => {
+              const items = visible.filter((m) => m.group === g.id)
+              return items.length ? <Group key={g.id} id={g.id} title={g.title} items={items} /> : null
+            })}
+          </div>
+        </>
       )}
     </div>
   )
