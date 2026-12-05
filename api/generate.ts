@@ -350,7 +350,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         headers: {
           'Content-Type': 'application/json',
           // Header (thay vì query param ?key=...) để key không bị lộ trong access log.
-          'x-goog-api-key': apiKey,
+          'x-goog-api-key': apiKey as string,
         },
         body: buildRequestBody(includeThinkingConfig),
         signal: controller.signal,

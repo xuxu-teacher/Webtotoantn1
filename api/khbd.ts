@@ -162,9 +162,10 @@ async function callGemini(prompt: string, key: string, t0: number): Promise<any>
       const ctrl = new AbortController()
       const timer = setTimeout(() => ctrl.abort(), left - 2000)
       try {
-        const r = await fetch(`${url(model)}?key=${key}`, {
+        const r = await fetch(url(model), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          // khoá đặt ở header (không ở ?key=) để không lộ trong nhật kí truy cập
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           signal: ctrl.signal,
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
