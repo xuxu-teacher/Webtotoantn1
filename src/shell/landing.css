@@ -1,0 +1,355 @@
+/* =================== TRANG ĐĂNG NHẬP — pastel dễ thương (tiền tố .lx) =================== */
+.lx {
+  --lx-ink: #0f3d3e;
+  --lx-teal: #34c3a8;
+  --lx-teal-d: #28a991;
+  --lx-tab: #2bb59b;
+  position: relative;
+  min-height: 100vh;
+  overflow: hidden;
+  background: radial-gradient(1200px 600px at 10% 0%, #e9fbf5 0%, transparent 60%), radial-gradient(900px 600px at 100% 100%, #d3f3ea 0%, transparent 60%), #ddf7f0;
+  font-family: 'Nunito', 'Quicksand', 'Segoe UI', system-ui, sans-serif;
+  color: var(--lx-ink);
+}
+.lx * {
+  box-sizing: border-box;
+}
+.lx-doodles {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.lx-top {
+  position: relative;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 20px 28px 0;
+}
+.lx-top svg {
+  display: block;
+}
+.lx-wrap {
+  position: relative;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 26px 28px 56px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 56px;
+  align-items: center;
+}
+
+/* ---- cột trái ---- */
+.lx-intro h1 {
+  margin: 0 0 14px;
+  font-size: clamp(30px, 4vw, 46px);
+  line-height: 1.18;
+  font-weight: 900;
+  letter-spacing: -0.015em;
+  color: #0f3d3e;
+  text-wrap: balance;
+}
+.lx-lead {
+  margin: 0 0 28px;
+  max-width: 560px;
+  font-size: 17px;
+  line-height: 1.6;
+  font-weight: 600;
+  color: #3b6566;
+}
+.lx-feats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.lx-feats li {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 16px 16px 16px 12px;
+  border-radius: 16px;
+  border: 1.5px solid #1e293b;
+  box-shadow: 0 6px 16px rgba(15, 61, 62, 0.1);
+  isolation: isolate;
+  transition: transform 0.2s ease;
+}
+.lx-feats li::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 1px dashed rgba(30, 41, 59, 0.35);
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: -1;
+}
+.lx-feats li:hover {
+  transform: translateY(-2px);
+}
+.lx-feats .ic {
+  flex: none;
+  width: 66px;
+  height: 56px;
+}
+.lx-feats .ic svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lx-feats b {
+  display: block;
+  font-size: 16.5px;
+  font-weight: 900;
+  color: #0f3d3e;
+  margin-bottom: 3px;
+}
+.lx-feats small {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: #355b5c;
+}
+
+/* ---- cột phải: khung đăng nhập ---- */
+.lx-card {
+  position: relative;
+  margin-top: 72px;
+  padding: 30px 30px 24px;
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 20px 45px rgba(15, 61, 62, 0.16), 0 4px 10px rgba(15, 61, 62, 0.06);
+}
+.lx-bear {
+  position: absolute;
+  right: 4px;
+  top: -122px;
+  width: 164px;
+  height: auto;
+  pointer-events: none;
+}
+.lx-tabs {
+  display: flex;
+  gap: 26px;
+  border-bottom: 1.5px solid #d6ece6;
+  margin-bottom: 12px;
+}
+.lx-tabs button {
+  position: relative;
+  border: 0;
+  background: none;
+  padding: 6px 2px 12px;
+  font: 900 19px 'Nunito', sans-serif;
+  color: #7da3a0;
+  cursor: pointer;
+}
+.lx-tabs button.on {
+  color: #0f3d3e;
+}
+.lx-tabs button.on::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1.5px;
+  height: 3.5px;
+  border-radius: 3px;
+  background: var(--lx-tab);
+}
+.lx-sub {
+  margin: 0 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #5d807e;
+}
+.lx-google {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 118, 110, 0.25);
+  background: #fff;
+  font: 800 15px 'Nunito', sans-serif;
+  color: #0f3d3e;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(15, 61, 62, 0.08);
+  transition: box-shadow 0.18s, transform 0.18s;
+}
+.lx-google:hover:not(:disabled) {
+  box-shadow: 0 6px 16px rgba(15, 61, 62, 0.14);
+  transform: translateY(-1px);
+}
+.lx-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #8aa9a6;
+}
+.lx-or::before,
+.lx-or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #d6ece6;
+}
+.lx-field {
+  display: block;
+  margin-bottom: 13px;
+}
+.lx-field > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 0 0 6px 14px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f3d3e;
+}
+.lx-field a,
+.lx-switch a {
+  color: #1f9d86;
+  font-weight: 800;
+  text-decoration: none;
+}
+.lx-field a {
+  margin-right: 6px;
+  font-size: 13px;
+}
+.lx-field a:hover,
+.lx-switch a:hover {
+  text-decoration: underline;
+}
+.lx-field input {
+  width: 100%;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 118, 110, 0.4);
+  background: #fbfefd;
+  font: 700 15px 'Nunito', sans-serif;
+  color: #0f3d3e;
+  outline: none;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+.lx-field input::placeholder {
+  color: #9db8b4;
+  font-weight: 600;
+}
+.lx-field input:focus {
+  border-color: var(--lx-teal);
+  box-shadow: 0 0 0 4px rgba(52, 195, 168, 0.18);
+  background: #fff;
+}
+.lx-submit {
+  width: 100%;
+  height: 52px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--lx-teal);
+  color: #fff;
+  font: 900 17px 'Nunito', sans-serif;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(52, 195, 168, 0.35);
+  transition: background 0.18s, transform 0.18s;
+}
+.lx-submit:hover:not(:disabled) {
+  background: var(--lx-teal-d);
+  transform: translateY(-1px);
+}
+.lx-submit:disabled,
+.lx-google:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.lx-msg {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.lx-msg.err {
+  background: #fff1f1;
+  color: #b42318;
+  border: 1px solid #fecaca;
+}
+.lx-msg.ok {
+  background: #e9fbf5;
+  color: #11795f;
+  border: 1px solid #a7e9d4;
+}
+.lx-switch {
+  margin: 14px 0 0;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #5d807e;
+}
+.lx-switch + .lx-switch {
+  margin-top: 8px;
+}
+
+/* ---- màn hình nhỏ ---- */
+@media (max-width: 960px) {
+  .lx-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 36px;
+    padding-top: 8px;
+  }
+  .lx-card {
+    order: -1;
+    max-width: 480px;
+    width: 100%;
+    margin: 108px auto 0;
+  }
+  .lx-intro {
+    text-align: center;
+  }
+  .lx-lead {
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .lx-feats {
+    text-align: left;
+  }
+}
+@media (max-width: 560px) {
+  .lx-top {
+    padding: 14px 18px 0;
+  }
+  .lx-wrap {
+    padding: 4px 16px 40px;
+  }
+  .lx-card {
+    padding: 24px 20px 20px;
+    border-radius: 24px;
+  }
+  .lx-bear {
+    width: 118px;
+    top: -88px;
+  }
+  .lx-feats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lx-feats li,
+  .lx-google,
+  .lx-submit {
+    transition: none;
+  }
+}

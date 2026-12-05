@@ -1,20 +1,21 @@
 /**
- * Trang đầu: giới thiệu ngắn + đăng nhập (kính mờ trên nền xanh rừng).
+ * Trang đầu: giới thiệu ngắn + đăng nhập (phong cách pastel, hình vẽ inline SVG ở LandingArt.tsx).
  * Đăng nhập Email/Mật khẩu, Đăng ký, Quên mật khẩu, Đăng nhập Google (Supabase Auth).
  * Tài khoản mới vẫn phải chờ quản trị viên duyệt (bảng teachers.approved) như trước.
  */
 import { FormEvent, useState } from 'react'
 import { supabase, supabaseConfigured } from '../cham-phieu/lib/supabase'
 import { vnAuthError } from '../cham-phieu/pages/LoginPage'
-import Icon from './icons'
+import './landing.css'
+import { BearReading, Doodles, FEATURE_ART, XuLogo } from './LandingArt'
 
 type Mode = 'login' | 'signup' | 'forgot'
 
-const FEATURES: [string, string, string][] = [
-  ['doc', 'Soạn KHBD', 'Giữ nguyên giáo án gốc, tích hợp Năng lực số – An toàn mạng – AI, giáo dục hòa nhập.'],
-  ['scan', 'Chấm phiếu OMR', 'Quét ảnh / PDF / camera, phiếu Phần I khung 40 câu, xuất phiếu Word.'],
-  ['pen', 'Bảng viết đa năng', 'Sổ tay viết tay và máy tính mô phỏng CASIO fx-580VN X.'],
-  ['clock', 'Thi thử trực tuyến', 'Đề đa môn theo cấu trúc mới, phòng thi cho học sinh.'],
+const FEATURES: { art: keyof typeof FEATURE_ART; bg: string; t: string; d: string }[] = [
+  { art: 'notebook', bg: '#C7F2E3', t: 'Soạn KHBD', d: 'Giữ nguyên giáo án gốc, tích hợp Năng lực số - An toàn mạng - AI, giáo dục hòa nhập.' },
+  { art: 'camera', bg: '#FBD5D5', t: 'Chấm phiếu OMR', d: 'Quét ảnh / PDF / camera, phiếu Phần I khung 40 câu, xuất phiếu Word.' },
+  { art: 'board', bg: '#FEF0C7', t: 'Bảng viết đa năng', d: 'Sổ tay viết tay và máy tính mô phỏng CASIO fx-580VN X.' },
+  { art: 'monitor', bg: '#CFE8FF', t: 'Thi thử trực tuyến', d: 'Đề đa môn theo cấu trúc mới, phòng thi cho học sinh.' },
 ]
 
 export default function Landing() {
@@ -76,72 +77,65 @@ export default function Landing() {
   }
 
   return (
-    <div className="ld">
-      <div className="ld-bg" aria-hidden="true">
-        <span className="ld-orb o1" />
-        <span className="ld-orb o2" />
-        <span className="ld-orb o3" />
-        <svg className="ld-grid" viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
-          <defs>
-            <pattern id="ldg" width="40" height="40" patternUnits="userSpaceOnUse">
-              <path d="M40 0H0V40" fill="none" stroke="rgba(255,255,255,.06)" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="400" height="400" fill="url(#ldg)" />
-        </svg>
-      </div>
+    <div className="lx">
+      <Doodles />
+      <header className="lx-top">
+        <XuLogo size={80} />
+      </header>
 
-      <main className="ld-wrap">
-        <section className="ld-intro">
-          <div className="ld-brand">
-            <span className="ld-mark">
-              <Icon name="leaf" size={22} stroke={2} />
-            </span>
-            <span>
-              <b>Trợ lý Giáo viên Toán</b>
-              <small>Tổ Toán · THPT Số 1 Tư Nghĩa</small>
-            </span>
-          </div>
+      <main className="lx-wrap">
+        <section className="lx-intro">
           <h1>
-            Một nơi cho mọi việc
+            Soạn bài vui, chấm bài nhanh,
             <br />
-            <em>soạn giảng, chấm bài, luyện thi.</em>
+            luyện thi gọn.
           </h1>
-          <p className="ld-lead">Bám chương trình GDPT 2018. Dữ liệu của mỗi giáo viên chỉ mình giáo viên đó xem được.</p>
-          <ul className="ld-feats">
-            {FEATURES.map(([ic, t, d]) => (
-              <li key={t}>
-                <span className="ic">
-                  <Icon name={ic} size={20} />
-                </span>
-                <span>
-                  <b>{t}</b>
-                  <small>{d}</small>
-                </span>
-              </li>
-            ))}
+          <p className="lx-lead">Bám chương trình GDPT 2018. Dữ liệu của mỗi giáo viên chỉ mình giáo viên đó xem được.</p>
+          <ul className="lx-feats">
+            {FEATURES.map((f) => {
+              const Art = FEATURE_ART[f.art]
+              return (
+                <li key={f.t} style={{ background: f.bg }}>
+                  <span className="ic">
+                    <Art />
+                  </span>
+                  <span>
+                    <b>{f.t}</b>
+                    <small>{f.d}</small>
+                  </span>
+                </li>
+              )
+            })}
           </ul>
         </section>
 
-        <section className="ld-glass" aria-label="Đăng nhập">
-          <h2>{mode === 'login' ? 'Đăng nhập' : mode === 'signup' ? 'Đăng ký tài khoản' : 'Quên mật khẩu'}</h2>
-          <p className="ld-sub">
+        <section className="lx-card" aria-label="Đăng nhập">
+          <BearReading />
+          <div className="lx-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={mode === 'login'} className={mode === 'login' ? 'on' : ''} onClick={go('login')}>
+              Đăng nhập
+            </button>
+            <button type="button" role="tab" aria-selected={mode === 'signup'} className={mode === 'signup' ? 'on' : ''} onClick={go('signup')}>
+              Đăng ký
+            </button>
+          </div>
+          <p className="lx-sub">
             {mode === 'signup'
-              ? 'Sau khi đăng ký, quản trị viên của tổ duyệt thì cô/thầy mới vào được.'
+              ? 'Sau khi đăng ký, quản trị viên duyệt thì cô/thầy mới vào được.'
               : mode === 'forgot'
-                ? 'Nhập email đã đăng ký, hệ thống gửi link đặt lại mật khẩu.'
+                ? 'Quên mật khẩu: nhập email đã đăng ký, hệ thống gửi link đặt lại mật khẩu.'
                 : 'Dành cho giáo viên đã được quản trị viên duyệt.'}
           </p>
 
           {!supabaseConfigured && (
-            <p className="ld-msg err">
+            <p className="lx-msg err">
               Chưa cấu hình máy chủ đăng nhập: cần khai báo VITE_SUPABASE_URL và VITE_SUPABASE_ANON_KEY trên Vercel rồi Redeploy.
             </p>
           )}
 
           {mode !== 'forgot' && (
             <>
-              <button type="button" className="ld-google" onClick={google} disabled={!supabaseConfigured}>
+              <button type="button" className="lx-google" onClick={google} disabled={!supabaseConfigured}>
                 <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
                   <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.2-.1-2.3-.4-3.5z" />
                   <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3 0 5.8 1.1 7.9 3l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z" />
@@ -150,7 +144,7 @@ export default function Landing() {
                 </svg>
                 Tiếp tục với Google
               </button>
-              <div className="ld-or">
+              <div className="lx-or">
                 <span>hoặc dùng email</span>
               </div>
             </>
@@ -158,17 +152,17 @@ export default function Landing() {
 
           <form onSubmit={submit}>
             {mode === 'signup' && (
-              <label className="ld-field">
+              <label className="lx-field">
                 <span>Họ và tên</span>
                 <input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="VD: Nguyễn Thị A" autoComplete="name" required />
               </label>
             )}
-            <label className="ld-field">
+            <label className="lx-field">
               <span>Email</span>
               <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="ten@gmail.com" autoComplete="email" required />
             </label>
             {mode !== 'forgot' && (
-              <label className="ld-field">
+              <label className="lx-field">
                 <span>
                   Mật khẩu
                   {mode === 'login' && (
@@ -187,15 +181,15 @@ export default function Landing() {
                 />
               </label>
             )}
-            <button className="ld-submit" type="submit" disabled={busy || !supabaseConfigured}>
+            <button className="lx-submit" type="submit" disabled={busy || !supabaseConfigured}>
               {busy ? 'Đang xử lý…' : mode === 'login' ? 'Đăng nhập' : mode === 'signup' ? 'Đăng ký' : 'Gửi email đặt lại'}
             </button>
           </form>
 
-          {err && <p className="ld-msg err">{err}</p>}
-          {ok && <p className="ld-msg ok">{ok}</p>}
+          {err && <p className="lx-msg err">{err}</p>}
+          {ok && <p className="lx-msg ok">{ok}</p>}
 
-          <p className="ld-switch">
+          <p className="lx-switch">
             {mode === 'login' ? (
               <>
                 Chưa có tài khoản?{' '}
@@ -209,12 +203,11 @@ export default function Landing() {
               </a>
             )}
           </p>
-          <p className="ld-switch">
+          <p className="lx-switch">
             Học sinh thi thử? <a href="/thi">Vào phòng thi bằng mã →</a>
           </p>
         </section>
       </main>
-      <footer className="ld-foot">© {new Date().getFullYear()} Tổ Toán – THPT Số 1 Tư Nghĩa</footer>
     </div>
   )
 }

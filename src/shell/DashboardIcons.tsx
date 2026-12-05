@@ -8,7 +8,7 @@ const INK = '#1e293b'
 const BLUSH = '#fda4af'
 
 /** Khuôn mặt cười: mắt cong (^ ^) hoặc mắt tròn, má hồng, miệng cười */
-function Face({ x, y, s = 1, eyes = 'happy' }: { x: number; y: number; s?: number; eyes?: 'happy' | 'dot' }) {
+export function Face({ x, y, s = 1, eyes = 'happy' }: { x: number; y: number; s?: number; eyes?: 'happy' | 'dot' }) {
   const ex = 7 * s
   return (
     <g>
