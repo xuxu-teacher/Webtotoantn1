@@ -63,6 +63,11 @@ export interface PaperConfig {
    * 40 – 6 – 8 câu, 4 mốc góc ngoài, vùng tô SBD + Mã đề, Phần III ô viết đáp số); không có = mẫu web theo đúng số câu của đề.
    */
   form?: 'school'
+  /**
+   * Phiếu web theo số câu: khung Phần I in sẵn cố định (VD 40). Phiếu in đủ khung, máy chỉ chấm n1 câu đầu, bỏ qua câu dư.
+   * Không có = phiếu in đúng n1 câu (đợt chấm cũ).
+   */
+  p1Frame?: number
 }
 
 /** Đợt chấm dùng mẫu "Phiếu chuẩn dạng trường" do web tạo */
@@ -78,7 +83,7 @@ export function p3Bubble(cfg: PaperConfig): boolean {
 
 /** Số câu + kiểu Phần III để dựng bố cục phiếu lớp */
 export function classCounts(cfg: PaperConfig): ClassCounts {
-  return { n1: cfg.n1, n2: cfg.n2, n3: cfg.n3, p3Mode: cfg.p3Mode }
+  return { n1: cfg.n1, n2: cfg.n2, n3: cfg.n3, p3Mode: cfg.p3Mode, p1Frame: cfg.p1Frame }
 }
 
 /** Giá trị Phần III của ô tô không hợp lệ (tô đúp một cột / chuỗi không phải số) — luôn tính sai */

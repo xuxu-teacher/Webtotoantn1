@@ -23,7 +23,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
 
 /** Số câu + kiểu Phần III (lưới tô / viết tay) — cùng hàm dựng bố cục với lúc quét nên phiếu in luôn khớp mẫu đọc */
 function countsOf(cfg: PaperConfig): ClassCounts {
-  return { n1: cfg.n1, n2: cfg.n2, n3: cfg.n3, p3Mode: cfg.p3Mode }
+  return { n1: cfg.n1, n2: cfg.n2, n3: cfg.n3, p3Mode: cfg.p3Mode, p1Frame: cfg.p1Frame }
 }
 
 function layoutOf(cfg: PaperConfig): ClassLayout {
@@ -204,27 +204,33 @@ function saveBlob(blob: Blob, name: string) {
 // ---------------- FILE WORD (.docx) ----------------
 
 /**
- * Tải mẫu phiếu dạng Word (.docx) — giáo viên sửa được tên trường, kỳ thi, môn, thời gian.
- * KHUNG CHẤM (mốc ■ + mọi ô tô + ô viết) là MỘT ảnh PNG 300 dpi nền trong suốt, KHOÁ TỈ LỆ (Word chỉ phóng/thu đều 2 chiều),
+ * Tải mẫu phiếu dạng Word (.docx) cho MỌI mẫu phiếu do web tạo — giáo viên sửa được tên trường, kỳ thi…
+ * KHUNG CHẤM (mốc ■ + mọi ô tô + ô viết) là MỘT ảnh PNG 300 dpi, KHOÁ TỈ LỆ (Word chỉ phóng/thu đều 2 chiều),
  * nên thu nhỏ / phóng to thế nào thì vị trí tương đối giữa các mốc ■ và các ô vẫn giữ nguyên — máy vẫn chấm đúng.
  * Tiêu đề nằm trong bảng có CHIỀU CAO HÀNG CỐ ĐỊNH, lề trang cố định -> gõ thêm chữ không đẩy lệch / tràn khung chấm.
- * Chỉ dùng cho mẫu "Phiếu chuẩn dạng trường".
  */
 export async function downloadSheetDocx(cfg: PaperConfig, title: string, header?: Partial<SheetHeader>): Promise<void> {
-  if (!schoolForm(cfg)) throw new Error('Tải file Word chỉ áp dụng cho mẫu "Phiếu chuẩn dạng trường".')
-  const svg = schoolFormBlockSvg()
+  if (cfg.sheet !== 'class') throw new Error('Phiếu in sẵn (của trường / 35 câu) không do web tạo nên không có file Word.')
+  const sf = schoolForm(cfg)
+  const svg = sf ? schoolFormBlockSvg() : sheetPageSvg(cfg, title)
+  const [wMm, hMm] = sf ? [SF_BLOCK_MM.w, SF_BLOCK_MM.h] : [210, 297]
   let png: { bytes: Uint8Array; w: number; h: number } | null = null
   let err: unknown = null
   for (const dpi of [300, 200]) {
     try {
-      png = await svgToImage(svg, dpi, SF_BLOCK_MM.w, SF_BLOCK_MM.h, true)
+      png = await svgToImage(svg, dpi, wMm, hMm, true)
       break
     } catch (e) {
       err = e
     }
   }
   if (!png) throw err instanceof Error ? err : new Error('Không tạo được ảnh khung chấm.')
-  const { buildSheetDocx } = await import('./sheetDocx')
-  const blob = await buildSheetDocx(png.bytes, headerFor(title, header))
-  saveBlob(blob, `Phieu_tra_loi_${fileBase(title)}_chuan_truong.docx`)
+  const mod = await import('./sheetDocx')
+  if (sf) {
+    const blob = await mod.buildSheetDocx(png.bytes, headerFor(title, header))
+    return saveBlob(blob, `Phieu_tra_loi_${fileBase(title)}_chuan_truong.docx`)
+  }
+  const h = headerFor(title, header)
+  const blob = await mod.buildClassSheetDocx(png.bytes, h.truong, h.kyThi)
+  saveBlob(blob, `Phieu_tra_loi_${fileBase(title)}.docx`)
 }

@@ -1,9 +1,9 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth'
 import { DEFAULT_CONFIG, PaperConfig, SCHOOL_FORM_LIMITS, SheetKind, isSchoolForm } from '../utils/omr'
-import { GRID35_LIMITS, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
+import { GRID35_LIMITS, P1_FRAME_STD, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
 import { downloadSheetDocx, downloadSheetPdf, openPrintSheets, sheetPreviewSvg } from '../utils/printSheets'
 import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFields'
 import type { SheetHeader } from '../utils/schoolForm'
@@ -47,14 +47,15 @@ function finalConfig(cfg: PaperConfig): PaperConfig {
   if (cfg.sheet === 'school') {
     const p12 = cfg.parts === 'p12'
     // phiếu trường in sẵn: Phần III vẫn là dòng viết tay (AI đọc) — không dùng lưới tô
-    return { ...cfg, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: p12 ? 'p12' : 'all', n3: p12 ? 0 : cfg.n3, p3Mode: undefined, form: undefined }
+    return { ...cfg, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: p12 ? 'p12' : 'all', n3: p12 ? 0 : cfg.n3, p3Mode: undefined, form: undefined, p1Frame: undefined }
   }
-  if (cfg.sheet === 'grid35') return { ...cfg, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: undefined, p3Mode: undefined, form: undefined }
+  if (cfg.sheet === 'grid35') return { ...cfg, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: undefined, p3Mode: undefined, form: undefined, p1Frame: undefined }
   // phiếu chuẩn dạng trường do web tạo: 1 trang A4, bố cục cố định 40 – 6 – 8, Phần III ô viết đáp số (AI đọc như phiếu trường)
   if (cfg.sheet === 'class' && cfg.form === 'school')
-    return { ...cfg, sheet: 'class', form: 'school', identity: 'name', paper: 'A4', bigBubbles: undefined, parts: undefined, p3Mode: 'write' }
+    return { ...cfg, sheet: 'class', form: 'school', identity: 'name', paper: 'A4', bigBubbles: undefined, parts: undefined, p3Mode: 'write', p1Frame: undefined }
   // phiếu lớp do web tạo (đợt chấm mới): Phần III luôn là lưới tô ô chuẩn Bộ GD&ĐT
-  const c: PaperConfig = { ...cfg, p3Mode: 'bubble' }
+  // khung Phần I chuẩn: chỉ giữ khi số câu chấm không vượt khung (vượt thì in đúng số câu)
+  const c: PaperConfig = { ...cfg, p3Mode: 'bubble', p1Frame: cfg.p1Frame && cfg.n1 <= cfg.p1Frame ? cfg.p1Frame : undefined }
   const half = c.paper === 'A5' && fitsHalfA4(c)
   return { ...c, sheet: 'class', identity: 'name', paper: half ? 'A5' : 'A4', bigBubbles: !half, parts: undefined, form: undefined }
 }
@@ -77,6 +78,7 @@ function loadHeaderFor(id: string, title: string): Partial<SheetHeader> {
 export default function TeacherPaperGrading() {
   const { teacher } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [batches, setBatches] = useState<BatchRow[]>([])
   const [classes, setClasses] = useState<ClassLite[]>([])
   const [loading, setLoading] = useState(true)
@@ -87,8 +89,9 @@ export default function TeacherPaperGrading() {
   const [classId, setClassId] = useState('')
   const [cfg, setCfg] = useState<PaperConfig>(() => ({
     ...DEFAULT_CONFIG,
-    paper: fitsHalfA4(DEFAULT_CONFIG) ? 'A5' : 'A4',
+    paper: 'A4',
     parts: 'all',
+    p1Frame: P1_FRAME_STD,
   }))
   const [saving, setSaving] = useState(false)
   const [header, setHeader] = useSheetHeader('new', title)
@@ -106,6 +109,11 @@ export default function TeacherPaperGrading() {
     setLoading(false)
   }
 
+  // mở từ thẻ "Tạo phiếu tô OMR" trên bảng điều khiển -> cuộn tới khung tạo đợt
+  useEffect(() => {
+    if (location.hash === '#tao-dot') setTimeout(() => document.getElementById('tao-dot')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+  }, [location.hash])
+
   useEffect(() => {
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -122,14 +130,14 @@ export default function TeacherPaperGrading() {
   const fin = useMemo(() => finalConfig(cfg), [cfg])
   const p12 = cfg.sheet === 'school' && cfg.parts === 'p12'
   const max = fin.n1 * fin.p1 + fin.n2 * fin.p2 + fin.n3 * fin.p3
-  const counts = { n1: fin.n1, n2: fin.n2, n3: fin.n3, p3Mode: fin.p3Mode }
+  const counts = { n1: fin.n1, n2: fin.n2, n3: fin.n3, p3Mode: fin.p3Mode, p1Frame: fin.p1Frame }
   const sForm = isSchoolForm(fin)
   const p3Grid = cfg.sheet === 'class' && !sForm && fin.n3 > 0
   const countsOk = [fin.n1, fin.n2, fin.n3].every((v) => Number.isInteger(v) && v >= 0) && fin.n1 <= 50 && fin.n2 <= 10 && fin.n3 <= 20
   const preview = useMemo(
     () => (cfg.sheet === 'class' && (sForm || (countsOk && fin.n1 + fin.n2 + fin.n3 > 0)) ? sheetPreviewSvg(fin, title, header) : ''),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cfg.sheet, sForm, fin.n1, fin.n2, fin.n3, fin.paper, fin.bigBubbles, fin.p3Mode, countsOk, sForm ? title : '', sForm ? JSON.stringify(header) : ''],
+    [cfg.sheet, sForm, fin.n1, fin.n2, fin.n3, fin.paper, fin.bigBubbles, fin.p3Mode, fin.p1Frame, countsOk, sForm ? title : '', sForm ? JSON.stringify(header) : ''],
   )
 
   function validate(): string {
@@ -246,7 +254,7 @@ export default function TeacherPaperGrading() {
         </div>
       </div>
 
-      <form className="card" onSubmit={create}>
+      <form className="card" id="tao-dot" onSubmit={create}>
         <div className="card-title">
           <span className="num">+</span>
           <h2>Tạo đợt chấm mới</h2>
@@ -352,6 +360,24 @@ export default function TeacherPaperGrading() {
                 </div>
                   </>
                 )}
+                {!sForm && (
+                  <label className={`choice mini frame-toggle ${cfg.p1Frame ? 'on' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={!!cfg.p1Frame}
+                      onChange={(e) => setCfg((c) => ({ ...c, p1Frame: e.target.checked ? P1_FRAME_STD : undefined }))}
+                    />
+                    <span className="ico">Ⅰ</span>
+                    <span>
+                      <span className="t">Khung chuẩn Phần I đủ {P1_FRAME_STD} câu</span>
+                      <span className="d">
+                        Phiếu luôn in 4 cột × 10 câu; máy chỉ chấm {Math.min(cfg.n1, P1_FRAME_STD) || 0} câu đầu theo số câu cô nhập ở bước 3, bỏ
+                        qua câu dư. Một mẫu phiếu dùng được cho nhiều đề.
+                      </span>
+                    </span>
+                    <span className="tick">✓</span>
+                  </label>
+                )}
                 <p className="small muted" style={{ margin: '0 0 10px' }}>
                   Phiếu sẽ in: <b>{sForm ? 'Phiếu chuẩn dạng trường · 1 trang A4' : describeClassPaper(counts, fin.paper, fin.bigBubbles)}</b>. Máy
                   quét dùng đúng bố cục này nên phiếu in ra luôn khớp. Có thể tải phiếu ngay bây giờ hoặc ở trang đợt chấm.
@@ -374,11 +400,9 @@ export default function TeacherPaperGrading() {
                   <button type="button" className="btn accent" disabled={!preview || !!pdfBusy} onClick={() => pdf(fin, title, 'new', header)}>
                     <span className="ico">⬇</span> {pdfBusy === 'new' ? 'Đang tạo PDF…' : 'Tải phiếu (PDF)'}
                   </button>
-                  {sForm && (
-                    <button type="button" className="btn secondary" disabled={!preview || !!pdfBusy} onClick={() => word(fin, title, 'new-docx', header)}>
-                      <span className="ico">📝</span> {pdfBusy === 'new-docx' ? 'Đang tạo Word…' : 'Tải phiếu (Word)'}
-                    </button>
-                  )}
+                  <button type="button" className="btn secondary" disabled={!preview || !!pdfBusy} onClick={() => word(fin, title, 'new-docx', header)}>
+                    <span className="ico">📝</span> {pdfBusy === 'new-docx' ? 'Đang tạo Word…' : 'Tải phiếu (Word .docx)'}
+                  </button>
                   <button type="button" className="btn secondary" disabled={!preview} onClick={() => openPrintSheets(fin, title || 'Phiếu trả lời', header)}>
                     <span className="ico">🖨</span> In phiếu
                   </button>
@@ -433,8 +457,17 @@ export default function TeacherPaperGrading() {
           </div>
           <div className="field-grid">
             <div>
-              <label>Phần I – số câu</label>
+              <label>Phần I – số câu chấm</label>
               <input type="number" min={0} value={cfg.n1} onChange={(e) => num('n1', e.target.value)} />
+              {cfg.sheet === 'class' && !sForm && (
+                <div className="chips">
+                  {[12, 18, 20, 24, 28, 35, 40].map((n) => (
+                    <button type="button" key={n} className={`chip ${cfg.n1 === n ? 'on' : ''}`} onClick={() => setCfg((c) => ({ ...c, n1: n }))}>
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div>
               <label>Phần I – điểm/câu</label>

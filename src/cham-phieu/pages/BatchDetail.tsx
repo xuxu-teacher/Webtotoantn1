@@ -514,7 +514,7 @@ export default function TeacherPaperGradingDetail() {
     setPdfBusy(kind)
     try {
       const h = isSchoolForm(cfg) ? header : undefined
-      if (kind === 'docx') await downloadSheetDocx(cfg, batch.title, h)
+      if (kind === 'docx') await downloadSheetDocx(cfg, batch.title, header)
       else await downloadSheetPdf(cfg, batch.title, h)
     } catch (e) {
       alert((e as Error).message)
@@ -558,6 +558,11 @@ export default function TeacherPaperGradingDetail() {
             <span className="badge gray">
               P1: {cfg.n1} × {cfg.p1}đ
             </span>
+            {cfg.sheet === 'class' && !sForm && cfg.p1Frame && cfg.p1Frame > cfg.n1 && (
+              <span className="badge gray" title="Phiếu in khung chuẩn, máy bỏ qua các câu dư">
+                Khung {cfg.p1Frame} câu · chấm {cfg.n1}
+              </span>
+            )}
             {cfg.n2 > 0 && (
               <span className="badge gray">
                 P2: {cfg.n2} × {cfg.p2}đ
@@ -612,11 +617,11 @@ export default function TeacherPaperGradingDetail() {
             </span>
           </button>
         )}
-        {sForm && (
+        {cfg.sheet === 'class' && (
           <button type="button" className="qa" onClick={() => pdf('docx')} disabled={!!pdfBusy}>
             <span className="ico">📝</span>
             <span>
-              {pdfBusy === 'docx' ? 'Đang tạo Word…' : 'Tải phiếu (Word)'}
+              {pdfBusy === 'docx' ? 'Đang tạo Word…' : 'Tải phiếu (Word .docx)'}
               <small>Sửa tiêu đề · khung chấm khoá tỉ lệ</small>
             </span>
           </button>

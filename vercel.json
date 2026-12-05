@@ -5,7 +5,16 @@
     },
     "api/omr.ts": {
       "maxDuration": 60
+    },
+    "api/khbd.ts": {
+      "maxDuration": 60,
+      "includeFiles": "sgk/**"
     }
   },
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
 }

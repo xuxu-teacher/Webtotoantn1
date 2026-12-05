@@ -2,7 +2,7 @@ import { FormEvent, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth'
 
-function vnAuthError(msg: string): string {
+export function vnAuthError(msg: string): string {
   if (/invalid login credentials/i.test(msg)) return 'Sai email hoặc mật khẩu.'
   if (/email not confirmed/i.test(msg)) return 'Email chưa được xác nhận — mở hộp thư, bấm link xác nhận rồi đăng nhập lại.'
   if (/already registered|already been registered/i.test(msg)) return 'Email này đã đăng ký — hãy đăng nhập.'
@@ -35,13 +35,13 @@ export default function LoginPage() {
         const { data, error } = await supabase.auth.signUp({
           email: em,
           password,
-          options: { data: { full_name: fullName.trim() }, emailRedirectTo: `${window.location.origin}/cham-phieu` },
+          options: { data: { full_name: fullName.trim() }, emailRedirectTo: `${window.location.origin}/` },
         })
         if (error) setErr(vnAuthError(error.message))
         else if (!data.session)
           setOk('Đã đăng ký. Mở hộp thư email, bấm link xác nhận, rồi chờ quản trị viên duyệt tài khoản.')
       } else {
-        const { error } = await supabase.auth.resetPasswordForEmail(em, { redirectTo: `${window.location.origin}/cham-phieu` })
+        const { error } = await supabase.auth.resetPasswordForEmail(em, { redirectTo: `${window.location.origin}/` })
         if (error) setErr(vnAuthError(error.message))
         else setOk('Đã gửi email đặt lại mật khẩu. Mở email, bấm link rồi nhập mật khẩu mới.')
       }

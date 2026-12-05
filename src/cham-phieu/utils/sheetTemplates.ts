@@ -77,6 +77,19 @@ export interface ClassCounts {
    * 'write' / không có = ô viết tay (đợt chấm cũ, AI đọc chữ viết).
    */
   p3Mode?: 'bubble' | 'write'
+  /**
+   * Khung Phần I in sẵn cố định (VD 40 câu): phiếu luôn in đủ số câu này, máy chỉ chấm n1 câu đầu và bỏ qua các câu dư.
+   * Không có = in đúng n1 câu (đợt chấm cũ — giữ nguyên để phiếu đã in vẫn quét được).
+   */
+  p1Frame?: number
+}
+
+/** Khung Phần I chuẩn của phiếu web tạo */
+export const P1_FRAME_STD = 40
+
+/** Số câu Phần I THỰC SỰ in trên phiếu (= khung chuẩn nếu có, không nhỏ hơn số câu chấm) */
+export function printedN1(c: ClassCounts): number {
+  return Math.max(c.n1, c.p1Frame && c.p1Frame > 0 ? c.p1Frame : 0)
 }
 
 /** Phiếu lớp có Phần III dạng lưới tô ô? */
@@ -251,7 +264,9 @@ export function buildClassLayoutFor(c: ClassCounts, size: PaperSize, style: Clas
   return buildClassLayout(c, size, style)
 }
 
-function buildClassLayout(c: ClassCounts, size: PaperSize, style: ClassStyle): ClassLayout {
+function buildClassLayout(c0: ClassCounts, size: PaperSize, style: ClassStyle): ClassLayout {
+  // bố cục + mã cấu trúc dựng theo số câu IN trên phiếu; số câu CHẤM (c0.n1) chỉ dùng khi đọc bài (readBubbles lọc q <= n1)
+  const c: ClassCounts = { ...c0, n1: printedN1(c0) }
   const D = DIMS[style]
   const { BR, DX, DY, fs } = D
   const W = PAGE_W
