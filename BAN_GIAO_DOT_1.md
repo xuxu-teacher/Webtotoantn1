@@ -54,3 +54,12 @@
 - **Độ dày nét**: 5 nấc nhanh (Rất mảnh 0,8 · Mảnh 1,5 · Vừa 2,5 · Đậm 4,2 · Rất đậm 7) cạnh thanh trượt chỉnh liên tục; phím `[` `]` giảm/tăng một nấc. Thanh **Độ mượt** (0–100%) chỉnh mức khử rung tay.
 - **Máy tính**: mặc định bố cục fx-580VN X; thêm nút thu gọn (chỉ giữ màn hình); vẫn kéo thả, phóng to/thu nhỏ, đóng/mở như trước. Toàn bộ chức năng tính (phân số, căn, log, lượng giác, tổ hợp, d/dx, ∫, Σ, phương trình bậc 2–4, hệ 2–4 ẩn, bất phương trình, TABLE, CMPLX, MATRIX, VECTOR, STAT, phân phối) giữ nguyên và qua lại bộ kiểm thử.
 - Build: `npm run build` tự cài và dựng thêm `bang-giang` vào `dist/bang-giang` (gói phụ thuộc riêng, không đụng pdf.js của web chính).
+
+## Đợt 4 — Thi thử trực tuyến đa môn
+
+**Việc cần làm 1 lần:** Supabase → SQL Editor → dán toàn bộ `supabase/schema_thi_thu.sql` → Run (chạy sau `schema_cham_phieu.sql`; chạy lại nhiều lần vẫn an toàn).
+
+- Giáo viên: `/thi-thu` — tạo đề theo môn/khối (12 môn, cấu trúc mặc định theo đề Bộ 2025), nhập Word, sửa câu (LaTeX `$...$`, ảnh, bảng `| a | b |`, đoạn đọc hiểu), mã phòng, giờ mở/đóng, trộn câu/phương án, chế độ xem kết quả.
+- Kết quả: `/thi-thu/<id>/ket-qua` — phổ điểm, tỉ lệ đúng từng câu, phương án nhiễu, chấm tự luận, xuất Excel.
+- Học sinh: `/thi` hoặc `/thi/<MÃ>` — không cần tài khoản; đề gửi xuống đã bỏ đáp án; chấm trên máy chủ.
+- Kiểm thử: SQL trên Postgres 16 thật (RLS, chấm điểm, nộp muộn); e2e trình duyệt 15/15 (học sinh) và 17/17 (giáo viên), 0 lỗi console.
