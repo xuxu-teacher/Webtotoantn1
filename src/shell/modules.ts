@@ -9,7 +9,7 @@ export interface AppModule {
   id: string
   title: string
   desc: string
-  /** đường dẫn trong web (route) */
+  /** đường dẫn trong web (route); kết thúc bằng "/" = ứng dụng riêng, mở cả trang */
   path: string
   group: 'soan-giang' | 'kiem-tra' | 'tien-ich' | 'quan-tri'
   /** biểu tượng: tên trong ICONS (src/shell/icons.tsx) */
@@ -94,12 +94,11 @@ export const MODULES: AppModule[] = [
   {
     id: 'bang-giang',
     title: 'Bảng giảng Toán',
-    desc: 'Sổ tay viết tay nét bút mượt, chỉnh độ dày nét, kèm máy tính mô phỏng CASIO fx-580VN X.',
-    path: '/bang-giang',
+    desc: 'Sổ tay viết tay (trước là NoteRenderer): nét mượt, 5 nấc độ dày, hình học, đồ thị, máy tính bố cục fx-580VN X.',
+    path: '/bang-giang/',
     group: 'tien-ich',
     icon: 'pen',
-    status: 'soon',
-    phase: 'Đợt 3',
+    status: 'ready',
     keywords: ['noterenderer', 'note renderer', 'bảng giảng', 'sổ tay', 'viết tay', 'bảng', 'casio', '580', 'máy tính', 'bút'],
   },
   {

@@ -13,8 +13,48 @@
   },
   "rewrites": [
     {
+      "source": "/bang-giang/",
+      "destination": "/bang-giang/index.html"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/bang-giang/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/bang-giang/"
+        }
+      ]
+    },
+    {
+      "source": "/bang-giang/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/bang-giang",
+      "destination": "/bang-giang/",
+      "permanent": false
+    },
+    {
+      "source": "/noterenderer",
+      "destination": "/bang-giang/",
+      "permanent": false
     }
   ]
 }

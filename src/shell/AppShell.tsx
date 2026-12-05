@@ -3,6 +3,7 @@
  *  - RequireTeacher: chưa đăng nhập -> về trang đầu; đã đăng nhập nhưng chưa được duyệt -> màn chờ duyệt.
  *    Mọi phân hệ của giáo viên đều đi qua chốt này, kể cả khi gõ thẳng URL.
  */
+import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../cham-phieu/auth'
@@ -48,6 +49,7 @@ function TopNav() {
           </NavLink>
           <NavLink to="/khbd">Soạn KHBD</NavLink>
           <NavLink to="/cham-phieu">Chấm phiếu</NavLink>
+          <a href="/bang-giang/">Bảng giảng</a>
         </nav>
       )}
       <div className="sh-user">
@@ -136,4 +138,12 @@ export function ComingSoon({ title, phase, desc }: { title: string; phase: strin
       </div>
     </div>
   )
+}
+
+/** Chuyển hẳn sang một ứng dụng tĩnh khác cùng tên miền (tải lại cả trang) */
+export function FullPage({ to }: { to: string }) {
+  useEffect(() => {
+    window.location.replace(to)
+  }, [to])
+  return <Loading />
 }

@@ -5,7 +5,7 @@ import App from './App';
 import './index.css';
 import './shell/theme.css';
 import { AuthProvider } from './cham-phieu/auth';
-import { ComingSoon, Loading, RequireTeacher, RootGate } from './shell/AppShell';
+import { ComingSoon, FullPage, Loading, RequireTeacher, RootGate } from './shell/AppShell';
 import Dashboard from './shell/Dashboard';
 
 // Phần Chấm phiếu chỉ tải khi mở /cham-phieu — các trang khác không nặng thêm
@@ -45,16 +45,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 </Suspense>
               }
             />
-            <Route
-              path="/bang-giang"
-              element={
-                <ComingSoon
-                  title="Bảng giảng Toán"
-                  phase="Đợt 3"
-                  desc="Sổ tay viết tay (trước đây là NoteRenderer) với nét bút mượt, chỉnh độ to – nhỏ – mảnh của nét, kèm máy tính mô phỏng CASIO fx-580VN X. Đang được tích hợp ở đợt 3."
-                />
-              }
-            />
+            {/* Bảng giảng Toán là ứng dụng riêng (viết tay, chạy được không cần mạng) ở /bang-giang/ — mở cả trang */}
+            <Route path="/bang-giang" element={<FullPage to="/bang-giang/" />} />
             <Route
               path="/thi-thu"
               element={
@@ -66,7 +58,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
               }
             />
           </Route>
-          <Route path="/noterenderer" element={<Navigate to="/bang-giang" replace />} />
+          <Route path="/noterenderer" element={<FullPage to="/bang-giang/" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AuthProvider>

@@ -1,0 +1,58 @@
+// Kiểm thử bản một tệp mở bằng file:// (không mạng, không máy chủ)
+import { chromium } from 'playwright';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+const SH = process.argv[2] || '/tmp/claude-0/off';
+mkdirSync(SH, { recursive: true });
+let fail = 0; const ok = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) fail++; };
+const url = 'file://' + resolve('dist-offline/NoteRenderer.html');
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, offline: true, acceptDownloads: true });
+const page = await ctx.newPage();
+const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+page.on('console', (m) => { if (m.type() === 'error' && !/fonts\.g|ERR_INTERNET|net::/.test(m.text())) errs.push('console: ' + m.text()); });
+await page.goto(url);
+await page.waitForSelector('.lib-actions', { timeout: 15000 });
+ok(true, 'Mở được bằng file:// khi không có mạng');
+await page.click('.lib-actions .btn.primary'); await page.click('.modal .btn.primary');
+await page.waitForSelector('.viewport canvas');
+await page.evaluate(() => { const e = window.__nr.editor; e.setZoom(0.7); e.goToPage(0); });
+const P = async (x, y) => page.evaluate(([x, y]) => { const e = window.__nr.editor; const r = e.root.getBoundingClientRect(); return { x: r.left + (e.lefts[0] + x - e.sx) * e.zoom, y: r.top + (e.tops[0] + y - e.sy) * e.zoom }; }, [x, y]);
+const a = await P(100, 200), b = await P(400, 260);
+await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(b.x, b.y, { steps: 10 }); await page.mouse.up();
+await page.keyboard.press('g');
+await page.click('.gbtn[title="Đoạn thẳng"]');
+for (const [x, y] of [[100, 400], [300, 420]]) { const p = await P(x, y); await page.mouse.click(p.x, p.y); }
+await page.waitForTimeout(1500);
+const n = await page.evaluate(() => window.__nr.active.doc.pages[0].items.length);
+ok(n === 2, 'Vẽ tay + hình học');
+await page.reload();
+await page.waitForSelector('.viewport canvas');
+await page.waitForTimeout(500);
+ok((await page.evaluate(() => window.__nr.active?.doc.pages[0].items.length)) === 2, 'Tải lại: dữ liệu vẫn còn (IndexedDB trên file://)');
+// PDF (pdf.js chạy trên luồng chính)
+const pdf = await PDFDocument.create(); const font = await pdf.embedFont(StandardFonts.Helvetica);
+for (let i = 0; i < 2; i++) pdf.addPage([595, 842]).drawText('De thi trang ' + (i + 1), { x: 60, y: 760, size: 24, font });
+writeFileSync(SH + '/t.pdf', await pdf.save());
+await page.click('.logo-btn');
+const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('.lib-actions .btn:nth-child(2)')]);
+await fc.setFiles(SH + '/t.pdf');
+await page.waitForFunction(() => window.__nr?.active?.doc?.pages?.length === 2 && window.__nr.active.doc.pages[0].background, null, { timeout: 20000 });
+await page.waitForTimeout(2500);
+await page.screenshot({ path: SH + '/o1-pdf.png' });
+const nonWhite = await page.evaluate(() => { const c = document.querySelector('.cv-main'); const x = c.getContext('2d'); const d = x.getImageData(0, 0, c.width, c.height).data; let k = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 60 && d[i + 1] < 60 && d[i + 2] < 60) k++; return k; });
+ok(nonWhite > 200, 'Hiển thị trang PDF (pdf.js không cần worker) — ' + nonWhite + ' điểm ảnh chữ');
+const size = await page.evaluate(() => new Promise((res) => { const a = window.__nr; const o = a.offerFile.bind(a); a.offerFile = (b) => { a.offerFile = o; res(b.size); }; a.doExportPdf(a.active.doc.pages, 'x'); }));
+ok(size > 10000, 'Xuất PDF offline');
+// Công cụ Word offline
+await page.click('.logo-btn');
+await page.click('.proj-name.tools');
+const [fc2] = await Promise.all([page.waitForEvent('filechooser'), page.click('button:has-text("Chọn file Word")')]);
+await fc2.setFiles('tests/fixtures/sample.docx');
+await page.click('button:has-text("Xử lý")');
+await page.waitForSelector('.wt-result', { timeout: 15000 });
+ok(/lời giải/.test(await page.textContent('.wt-result')), 'Công cụ Word chạy offline');
+console.log(errs.length ? 'LỖI: ' + errs.join('\n') : 'Không có lỗi JavaScript.');
+console.log(fail ? fail + ' THẤT BẠI' : 'TẤT CẢ ĐẠT');
+await browser.close();

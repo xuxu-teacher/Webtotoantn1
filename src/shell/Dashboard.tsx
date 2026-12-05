@@ -24,6 +24,12 @@ function Card({ m }: { m: AppModule }) {
       {m.status === 'soon' ? <span className="db-tag soon">{m.phase || 'Sắp có'}</span> : <span className="db-go">→</span>}
     </>
   )
+  if (m.path.endsWith('/') && m.path !== '/')
+    return (
+      <a href={m.path} className={`db-card ${m.status}`}>
+        {body}
+      </a>
+    )
   return (
     <Link to={m.path} className={`db-card ${m.status}`}>
       {body}

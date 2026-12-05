@@ -1,0 +1,15 @@
+import { chromium } from 'playwright';
+const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium', args: ['--no-sandbox'] });
+const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+const errs = []; page.on('pageerror', (e) => errs.push(e.message));
+await page.goto('file://' + process.cwd() + '/dist-offline/NoteRenderer.html');
+await page.waitForSelector('.lib-actions');
+await page.click('.lib-actions .btn.primary'); await page.waitForSelector('.modal .paper-kind'); await page.click('.modal .btn.primary');
+await page.waitForSelector('.viewport canvas');
+await page.click('.calc-btn'); await page.fill('.cl-in', '√12+∫(2x,0,1)'); await page.press('.cl-in', 'Enter');
+const r = await page.locator('.cl-hout').last().textContent();
+await page.click('.cl-head .ibtn');
+await page.click('.solid-btn'); await page.waitForSelector('.sd-prev canvas'); await page.click('.modal .btn.primary');
+await page.waitForTimeout(500);
+console.log('calc', r.includes('sqrt{3}') ? 'OK' : r, 'items', await page.evaluate(() => window.__nr.editor.pages[0].items.length), 'errs', errs);
+await browser.close();

@@ -41,3 +41,16 @@
 - File mới: `api/khbd.ts` (Gemini, kiểm tra phiên đăng nhập Supabase), `src/khbd/` (docxModel, docxEdit, flows, KhbdStudio, khbd.css, sgkIndex.json), `sgk/` (118 bài SGK dạng văn bản — chỉ máy chủ đọc, không công khai).
 - Biến môi trường dùng lại: `GEMINI_API_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (API đọc 2 biến Supabase để chặn người chưa đăng nhập).
 - Chế độ soạn cũ (AI viết lại toàn bộ) vẫn mở được ở `/khbd/cu`.
+
+# Bàn giao Đợt 3 — Bảng giảng Toán (trước là NoteRenderer)
+
+- Mã nguồn NoteRenderer (`E:\WEB 2026\HO TRO DAY HOC`) đưa vào thư mục `bang-giang/`, đổi tên **Bảng giảng Toán**, đổi sang bảng màu xanh rừng/ngọc lục bảo. Chạy tại `/bang-giang/` (mở cả trang, vẫn dùng được khi mất mạng); có nút ⌂ về bảng điều khiển. Chưa đăng nhập web tổ Toán thì tự chuyển về trang đăng nhập.
+- **Nét bút mượt hơn**:
+  - bộ lọc One Euro thích nghi tốc độ (viết chậm thì khử rung tay mạnh, gạch nhanh thì bám sát đầu bút, không trễ);
+  - nội suy Catmull-Rom hướng tâm (không còn gai/vòng xoắn ở chỗ bẻ gắt);
+  - độ dày nét được làm mượt dọc nét (không to nhỏ giật cục khi lực nhấn dao động);
+  - ổn định nét sau khi nhấc bút; thu điểm tại chỗ (nét dài không chậm dần).
+  - Đo trên nét có rung tay giả lập: độ "răng cưa" giảm từ 45 → 0,5 (vòng tròn), 105 → 6,8 (chữ S), sai lệch so với đường lý tưởng giảm ~35–45%.
+- **Độ dày nét**: 5 nấc nhanh (Rất mảnh 0,8 · Mảnh 1,5 · Vừa 2,5 · Đậm 4,2 · Rất đậm 7) cạnh thanh trượt chỉnh liên tục; phím `[` `]` giảm/tăng một nấc. Thanh **Độ mượt** (0–100%) chỉnh mức khử rung tay.
+- **Máy tính**: mặc định bố cục fx-580VN X; thêm nút thu gọn (chỉ giữ màn hình); vẫn kéo thả, phóng to/thu nhỏ, đóng/mở như trước. Toàn bộ chức năng tính (phân số, căn, log, lượng giác, tổ hợp, d/dx, ∫, Σ, phương trình bậc 2–4, hệ 2–4 ẩn, bất phương trình, TABLE, CMPLX, MATRIX, VECTOR, STAT, phân phối) giữ nguyên và qua lại bộ kiểm thử.
+- Build: `npm run build` tự cài và dựng thêm `bang-giang` vào `dist/bang-giang` (gói phụ thuộc riêng, không đụng pdf.js của web chính).
