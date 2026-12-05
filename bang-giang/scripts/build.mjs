@@ -63,7 +63,8 @@ const result = await esbuild.build({
   logLevel: 'warning',
 });
 
-const outputs = Object.keys(result.metafile.outputs).map((p) => relative(dist, join(root, p)).replace(/\\/g, '/'));
+// đường dẫn trong metafile tính từ thư mục đang chạy lệnh (process.cwd()), không phải từ bang-giang/
+const outputs = Object.keys(result.metafile.outputs).map((p) => relative(dist, join(process.cwd(), p)).replace(/\\/g, '/'));
 const appJs = outputs.find((p) => /assets\/app-.*\.js$/.test(p));
 const appCss = outputs.find((p) => /assets\/app-.*\.css$/.test(p));
 if (!appJs) throw new Error('Không tìm thấy app.js sau khi build');
