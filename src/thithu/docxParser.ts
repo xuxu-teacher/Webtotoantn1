@@ -238,17 +238,20 @@ function extractParagraphsRaw(documentXml: string, oleLatexMap: Map<string, stri
     while ((rm = runRe.exec(pXml)) !== null) {
       const runXml = rm[0]
       const rPrBlock = runXml.match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] ?? ''
-      const isUnderlined = /<w:u\b/.test(rPrBlock)
+      // <w:u w:val="none"/> là Word ghi khi TẮT gạch chân — không tính là gạch chân
+      const isUnderlined = /<w:u\b(?![^>]*w:val="none")/.test(rPrBlock)
 
+      // đọc chữ, Tab, xuống dòng THEO ĐÚNG THỨ TỰ trong run (Word hay đặt <w:tab/> giữa hai <w:t>,
+      // VD "A. …<w:tab/>B. …" — nếu dồn Tab về cuối thì 4 phương án trên một dòng bị dính nhau)
       let runText = ''
-      const wtRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g
+      const tokRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>|<m:t\b[^>]*>([\s\S]*?)<\/m:t>|<w:tab\b[^>]*\/>|<(?:w:br|w:cr)\b[^>]*\/>/g
       let wm: RegExpExecArray | null
-      while ((wm = wtRe.exec(runXml)) !== null) runText += decodeXmlEntities(wm[1])
-      const mtRe = /<m:t\b[^>]*>([\s\S]*?)<\/m:t>/g
-      while ((wm = mtRe.exec(runXml)) !== null) runText += wm[1]
-
-      if (/<w:tab\b/.test(runXml)) runText += '\t'
-      if (/<(?:w:br|w:cr)\b/.test(runXml)) runText += '\n'
+      while ((wm = tokRe.exec(runXml)) !== null) {
+        if (wm[1] !== undefined) runText += decodeXmlEntities(wm[1])
+        else if (wm[2] !== undefined) runText += wm[2]
+        else if (wm[0].startsWith('<w:tab')) runText += '\t'
+        else runText += '\n'
+      }
 
       const oleM = runXml.match(/<o:OLEObject\b[^>]+r:id="(rId\d+)"/)
       if (oleM) {
@@ -319,7 +322,8 @@ function findOptionMarkers(text: string, startLetter: 'A' | 'C' = 'A') {
     if (!inDollar && letterIdx < letters.length) {
       const letter = letters[letterIdx]
       const charMatch = text[i].toUpperCase() === letter
-      const prevOk = i === 0 || /[\s$.)\\]]/.test(text[i - 1])
+      // ký tự đứng trước chữ cái phương án: khoảng trắng/Tab, $, dấu chấm, ngoặc đóng ) ] hoặc \
+      const prevOk = i === 0 || /[\s$.)\]\\]/.test(text[i - 1])
       const next = i + 1 < text.length ? text[i + 1] : ''
       const nextOk = next === '.' || next === ')'
       if (charMatch && prevOk && nextOk) {
@@ -514,6 +518,10 @@ function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (!currentQ) return
     if (contentBuffer.length > 0 && !currentQ.text) currentQ.text = contentBuffer.join(' ').trim()
     if (solutionBuffer.length > 0) currentQ.solution = solutionBuffer.join(' ').trim()
+    // gán ý đúng (gạch chân) cho CHÍNH câu này — trước đây gán sau vòng lặp nên mọi câu nhận đáp án của câu cuối
+    for (const opt of currentQ.options) {
+      ;(opt as RawOption & { isCorrect?: boolean }).isCorrect = trueStatements.has(opt.letter.toLowerCase())
+    }
     if (currentQ.text) questions.push(currentQ)
   }
 
@@ -573,13 +581,6 @@ function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: numbe
     if (para.imageRIds.length > 0 && !inSolution) attachImages(q, para.imageRIds)
   }
   flush()
-
-  // Gán correctAnswer dạng "a,c,d" theo các ý được gạch chân (đúng)
-  for (const q of questions) {
-    for (const opt of q.options) {
-      ;(opt as any).isCorrect = trueStatements.has(opt.letter.toLowerCase())
-    }
-  }
   questions.sort((a, b) => a.number - b.number)
   return questions
 }

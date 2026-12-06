@@ -1,6 +1,8 @@
 /**
  * Luồng xử lý của phân hệ Soạn KHBD (chạy ở trình duyệt):
- *  Phần 1 — rà soát lỗi đối chiếu SGK + chèn tích hợp NLS – ATM – AI vào đúng chỗ, GIỮ NGUYÊN file Word gốc.
+ *  Phần 1 — MỘT quy trình khép kín (runPipeline): [đọc trang SGK tải lên] → tích hợp NLS – AI – ATM – PPCT
+ *           → rà soát lỗi kiến thức / thuật ngữ / cấu trúc theo SGK → tự sửa lỗi trên bản thảo → xuất Word.
+ *           GIỮ NGUYÊN file Word gốc (chỉ chèn thêm và thay đúng chuỗi lỗi).
  *  Phần 2 — giáo dục hòa nhập: thêm cột điều chỉnh cho HSKT hoặc phụ lục cuối bài.
  */
 import JSZip from 'jszip'
@@ -10,6 +12,7 @@ import type { DocModel, ParaInfo } from './docxModel'
 import { addColumnEdits, applyEdits, checkBalanced, insertAfter, insertBefore, paraXml, parasXml, replaceInPara, runFmtOf, tableXml, textWidth } from './docxEdit'
 import type { Edit } from './docxEdit'
 import sgkIndex from './sgkIndex.json'
+import type { SgkPage } from './sgkPages'
 
 export interface SgkEntry {
   grade: number
@@ -94,6 +97,48 @@ export function guessLesson(doc: DocModel, grade?: number): SgkEntry | null {
 export const lessonLabel = (e: SgkEntry) =>
   `Toán ${e.grade} – ${e.title}${e.chuong ? ` (Chương ${e.chuong})` : ''} – SGK tập ${e.vol}, tr. ${e.from}–${e.to}`
 
+/** Ngữ cảnh bài học gửi cho AI: môn, khối, tên bài, nguồn SGK (thư viện có sẵn hoặc văn bản đọc từ trang SGK tải lên), PPCT */
+export interface LessonCtx {
+  subject: string
+  grade: string
+  /** tên bài hiển thị cho AI, VD "Toán 12 – Bài 9. … – SGK tập 1, tr. 80–85" */
+  label: string
+  /** tệp trong thư mục sgk/ (máy chủ tự đọc) */
+  sgkFile?: string
+  /** văn bản SGK đọc từ ảnh / PDF giáo viên tải lên */
+  sgkText?: string
+  /** tiết theo phân phối chương trình, VD "Tiết 23, 24" */
+  ppct?: string
+}
+
+export const SUBJECTS = [
+  'Toán',
+  'Ngữ văn',
+  'Tiếng Anh',
+  'Vật lí',
+  'Hoá học',
+  'Sinh học',
+  'Lịch sử',
+  'Địa lí',
+  'Giáo dục kinh tế và pháp luật',
+  'Tin học',
+  'Công nghệ',
+  'Giáo dục quốc phòng và an ninh',
+  'Giáo dục thể chất',
+  'Hoạt động trải nghiệm, hướng nghiệp',
+  'Âm nhạc',
+  'Mĩ thuật',
+]
+
+const ctxBody = (c: LessonCtx) => ({
+  subject: c.subject,
+  grade: c.grade,
+  lesson: c.label,
+  sgkFile: c.sgkFile || '',
+  sgk: c.sgkFile ? undefined : c.sgkText || undefined,
+  ppct: c.ppct || undefined,
+})
+
 // ---------------- GỌI API ----------------
 
 async function api<T>(body: Record<string, unknown>): Promise<T> {
@@ -125,10 +170,10 @@ export interface ReviewError {
 }
 
 export const GROUP_NAMES: Record<number, string> = {
-  1: 'Tên bài – chương – mục tiêu',
-  2: 'Số hiệu bài tập, trang, số liệu SGK',
+  1: 'Tên bài – chương – mục tiêu – cấu trúc',
+  2: 'Số hiệu bài tập, trang, số liệu SGK, PPCT',
   3: 'Mã năng lực số',
-  4: 'Toán học – lời giải – đáp án',
+  4: 'Kiến thức – thuật ngữ – lời giải – đáp án',
   5: 'Chính tả – đánh máy',
 }
 
@@ -151,12 +196,7 @@ function chunks(lines: string[], maxChars = 24000): string[] {
   return out
 }
 
-export async function reviewLesson(
-  d: LoadedDoc,
-  grade: string,
-  lesson: SgkEntry | null,
-  onProgress: (msg: string) => void,
-): Promise<{ errors: ReviewError[]; lessonTitle?: string }> {
+export async function reviewLesson(d: LoadedDoc, ctx: LessonCtx, onProgress: (msg: string) => void): Promise<{ errors: ReviewError[]; lessonTitle?: string }> {
   const parts = chunks(numberedParas(d.doc))
   const all: ReviewError[] = []
   let lessonTitle: string | undefined
@@ -164,9 +204,7 @@ export async function reviewLesson(
     onProgress(parts.length > 1 ? `AI đang rà soát phần ${k + 1}/${parts.length}…` : 'AI đang rà soát toàn bộ giáo án…')
     const r = await api<{ lesson?: { title?: string }; errors?: Omit<ReviewError, 'canApply' | 'context'>[] }>({
       task: 'review',
-      grade,
-      lesson: lesson ? lessonLabel(lesson) : '',
-      sgkFile: lesson?.file || '',
+      ...ctxBody(ctx),
       paras: parts[k],
       part: parts.length > 1 ? `phần ${k + 1}/${parts.length} của giáo án` : '',
     })
@@ -243,8 +281,22 @@ export interface IntegrateReport {
   objectives: boolean
   hocLieu: boolean
   checklist: boolean
+  /** đã chèn dòng "Tiết theo PPCT" */
+  ppct: boolean
+  /** nhãn thành phần đã tích hợp, VD "NLS – ATM – AI" */
+  tag: string
+  /** mã NLS / nhóm ATM đã đưa vào mục tiêu (để giáo viên xem nhanh) */
+  codes: string[]
   notes: string[]
 }
+
+export interface IncludeOpts {
+  nls: boolean
+  ai: boolean
+  atm: boolean
+}
+
+export const includeTag = (o: IncludeOpts) => [o.nls && 'NLS', o.atm && 'ATM', o.ai && 'AI'].filter(Boolean).join(' – ')
 
 const SAFETY_RULES = [
   'Ưu tiên tài khoản, nền tảng do nhà trường quản lí; không yêu cầu HS tự tạo tài khoản mạng xã hội hay tài khoản AI công cộng bằng thông tin cá nhân.',
@@ -260,40 +312,86 @@ function objectivesRange(doc: DocModel): { from: ParaInfo | null; to: ParaInfo |
   return { from, to }
 }
 
-export async function buildIntegration(d: LoadedDoc, xml: string, grade: string, lesson: SgkEntry | null, onProgress: (m: string) => void): Promise<{ xml: string; report: IntegrateReport }> {
+/** Dòng "Tiết theo PPCT" đặt ngay dưới tên bài nếu giáo án chưa ghi tiết / thời lượng */
+function ppctEdit(doc: DocModel, xml: string, ppct: string): Edit | null {
+  const head = doc.paras.slice(0, 40).filter((p) => p.table === null)
+  if (head.some((p) => /(^|\s)(Tiết|Thời\s*lượng|Số\s*tiết|Thời\s*gian\s*thực\s*hiện)\b/i.test(p.text))) return null
+  const title =
+    head.find((p) => /^\s*(BÀI|Bài|CHỦ\s*ĐỀ|Chủ\s*đề|TIẾT|CHUYÊN\s*ĐỀ)\b/.test(p.text) && p.text.trim().length < 160) ||
+    head.find((p) => /KẾ\s*HOẠCH\s*BÀI\s*DẠY/i.test(p.text)) ||
+    null
+  if (!title) return null
+  // font + cỡ chữ lấy theo đoạn văn thường (tên bài hay có cỡ chữ lớn)
+  const f = runFmtOf(xml, doc.paras.find((p) => p.table === null && p.text.trim().length > 40) || title)
+  const t = ppct.replace(/^\s*(Thời\s*lượng|Tiết\s*theo\s*PPCT)\s*:?\s*/i, '')
+  return insertAfter(title, paraXml(`Thời lượng: ${t} (theo phân phối chương trình)`, f, { jc: 'center', i: true }))
+}
+
+export async function buildIntegration(
+  _d: LoadedDoc,
+  xml: string,
+  ctx: LessonCtx,
+  inc: IncludeOpts,
+  onProgress: (m: string) => void,
+): Promise<{ xml: string; report: IntegrateReport }> {
   const doc = parseDocument(xml)
+  const tag = includeTag(inc)
+  const report: IntegrateReport = { tables: 0, activities: 0, objectives: false, hocLieu: false, checklist: false, ppct: false, tag, codes: [], notes: [] }
+  const edits: Edit[] = []
+
+  // 0) Tiết theo PPCT (không cần AI)
+  if (ctx.ppct?.trim()) {
+    const e = ppctEdit(doc, xml, ctx.ppct.trim())
+    if (e) {
+      edits.push(e)
+      report.ppct = true
+    } else report.notes.push('Giáo án đã ghi tiết / thời lượng (hoặc không thấy dòng tên bài) — AI sẽ đối chiếu với PPCT ở bước rà soát.')
+  }
+  if (!tag) return { xml: applyEdits(xml, edits), report }
+
   const acts = activityTables(doc)
   const blocks = activityBlocks(doc)
   const { from, to } = objectivesRange(doc)
   const objParas = doc.paras.filter((p) => p.table === null && (!from || p.start >= from.start) && (!to || p.start < to.start))
   const objText = objParas.map((p) => p.text).join('\n')
-  const objHasNls = /năng\s*lực\s*số/i.test(objText)
+  const objHas =
+    (inc.nls && /năng\s*lực\s*số/i.test(objText)) || (inc.ai && /trí\s*tuệ\s*nhân\s*tạo/i.test(objText)) || (inc.atm && /an\s*toàn\s*(mạng|thông\s*tin)/i.test(objText))
 
-  onProgress('AI đang soạn nội dung tích hợp NLS – ATM – AI…')
+  onProgress(`AI đang soạn nội dung tích hợp ${tag}…`)
   const tablesNeed = acts.map((a, index) => ({ a, index })).filter((x) => !x.a.hasNls)
   const out = await api<IntegrateOut>({
     task: 'integrate',
-    grade,
-    lesson: lesson ? lessonLabel(lesson) : '',
+    ...ctxBody(ctx),
+    sgk: undefined,
+    sgkFile: undefined,
+    include: inc,
     objectives: objText,
     tables: tablesNeed.map(({ a, index }) => ({ index, heading: a.heading, gvHs: a.gvHs, sanPham: a.sanPham })),
     activities: blocks.filter((b) => b.goal).map((b) => ({ id: b.id, head: b.head.text, excerpt: b.excerpt })),
   })
+  if (!inc.atm) out.atm = []
+  if (!inc.nls && !inc.ai) out.nls = []
+  report.codes = [...(out.nls || []), ...(out.atm || [])].map((x) => x.replace(/^[•\-–]\s*/, '').replace(/^Mã\s+/i, '').split(/[:(]/)[0].trim()).filter(Boolean)
 
   const f = runFmtOf(xml, objParas.find((p) => p.text.trim().length > 20) || doc.paras[0] || null)
-  const edits: Edit[] = []
-  const report: IntegrateReport = { tables: 0, activities: 0, objectives: false, hocLieu: false, checklist: false, notes: [] }
 
-  // 1) Mục tiêu: NLS & AI + ATM
-  if (objHasNls) report.notes.push('Mục I đã có phần Năng lực số — giữ nguyên, không chèn thêm.')
-  else if ((out.nls || []).length) {
+  // 1) Mục tiêu: NLS / AI + ATM
+  if (objHas) report.notes.push(`Mục I đã có phần ${tag} — giữ nguyên, không chèn thêm.`)
+  else if ((out.nls || []).length || (out.atm || []).length) {
     const anchor =
       objParas.find((p) => /^\s*(\d+[.)]|[a-dđ][.)]|[-–•*])?\s*(Về\s+)?phẩm\s*chất/i.test(p.text)) || to || null
+    const nlsHead =
+      inc.nls && inc.ai
+        ? '*** Năng lực số & Trí tuệ nhân tạo (theo Công văn 3456/BGDĐT-GDPT) – MÃ NĂNG LỰC SỐ & AI TRỌNG TÂM:**'
+        : inc.nls
+          ? '*** Năng lực số (theo Công văn 3456/BGDĐT-GDPT) – MÃ NĂNG LỰC SỐ TRỌNG TÂM:**'
+          : '*** Năng lực ứng dụng Trí tuệ nhân tạo (theo Công văn 3456/BGDĐT-GDPT) – MÃ NĂNG LỰC AI TRỌNG TÂM:**'
     const block =
-      parasXml('*** Năng lực số & Trí tuệ nhân tạo (theo Công văn 3456/BGDĐT-GDPT) – MÃ NĂNG LỰC SỐ & AI TRỌNG TÂM:**', f) +
-      parasXml((out.nls || []).join('\n'), f, { ind: 284 }) +
-      parasXml('*** Giáo dục An toàn mạng (theo Công văn 6206/BGDĐT-GDPT) – NHÓM NỘI DUNG ATM ĐƯỢC TÍCH HỢP:**', f) +
-      parasXml((out.atm || []).map((x) => `• ${x.replace(/^[•\-–]\s*/, '')}`).join('\n'), f, { ind: 284 }) +
+      ((out.nls || []).length ? parasXml(nlsHead, f) + parasXml((out.nls || []).join('\n'), f, { ind: 284 }) : '') +
+      ((out.atm || []).length
+        ? parasXml('*** Giáo dục An toàn thông tin – An toàn mạng (theo Công văn 6206/BGDĐT-GDPT) – NHÓM NỘI DUNG ATM ĐƯỢC TÍCH HỢP:**', f) +
+          parasXml((out.atm || []).map((x) => `• ${x.replace(/^[•\-–]\s*/, '')}`).join('\n'), f, { ind: 284 })
+        : '') +
       (out.mucTieuTichHop ? paraXml(`**Mục tiêu tích hợp:** ${out.mucTieuTichHop}`, f) : '')
     if (anchor) {
       edits.push(insertBefore(anchor, block))
@@ -313,7 +411,7 @@ export async function buildIntegration(d: LoadedDoc, xml: string, grade: string,
   for (const { a, index } of tablesNeed) {
     const text = byIndex.get(index)
     if (!text) continue
-    edits.push(...addColumnEdits(xml, a, { header: 'NLS – ATM – AI', body: text, ratio: 0.2, headFill: 'E3F4EA' }, f))
+    edits.push(...addColumnEdits(xml, a, { header: tag, body: text, ratio: 0.2, headFill: 'E3F4EA' }, f))
     report.tables++
   }
   if (acts.length && acts.every((a) => a.hasNls)) report.notes.push('Các bảng hoạt động đã có cột NLS — giữ nguyên.')
@@ -323,8 +421,8 @@ export async function buildIntegration(d: LoadedDoc, xml: string, grade: string,
   const lineById = new Map((out.activities || []).map((x) => [x.id, String(x.line || '')]))
   for (const b of blocks) {
     const line = lineById.get(b.id)
-    if (!b.goal || !line || /Tích\s*hợp\s*(NLS|năng\s*lực\s*số)/i.test(doc.paras[b.goal.i + 1]?.text || '')) continue
-    edits.push(insertAfter(b.goal, paraXml(`*** Tích hợp NLS – ATM – AI:** ${line}`, f, { i: true })))
+    if (!b.goal || !line || /Tích\s*hợp\s*(NLS|năng\s*lực\s*số|ATM|AI\b)/i.test(doc.paras[b.goal.i + 1]?.text || '')) continue
+    edits.push(insertAfter(b.goal, paraXml(`*** Tích hợp ${tag}:** ${line}`, f, { i: true })))
     report.activities++
   }
 
@@ -332,11 +430,15 @@ export async function buildIntegration(d: LoadedDoc, xml: string, grade: string,
   const hasChecklist = doc.paras.some((p) => /BẢNG\s*KIỂM/i.test(p.text))
   if (!hasChecklist && (out.bangKiem || []).length) {
     const W = textWidth(xml)
-    const rows = [['STT', 'Mã chỉ báo NLS / Nhóm ATM & AI', 'Tiêu chí đánh giá (hành vi, sản phẩm quan sát được)', 'Đánh giá']].concat(
+    const rows = [['STT', `Mã chỉ báo ${tag}`, 'Tiêu chí đánh giá (hành vi, sản phẩm quan sát được)', 'Đánh giá']].concat(
       out.bangKiem!.map((r, k) => [String(k + 1), r.ma, r.tieuChi, '☐ Đạt   ☐ Chưa đạt']),
     )
     const block =
-      paraXml('**BẢNG KIỂM ĐÁNH GIÁ NĂNG LỰC SỐ, AI VÀ AN TOÀN MẠNG CỦA HỌC SINH (THEO CÔNG VĂN 3456, 6206)**', f, { before: 200, after: 80, jc: 'left' }) +
+      paraXml(
+        `**BẢNG KIỂM ĐÁNH GIÁ ${[inc.nls && 'NĂNG LỰC SỐ', inc.ai && 'NĂNG LỰC AI', inc.atm && 'AN TOÀN MẠNG'].filter(Boolean).join(', ')} CỦA HỌC SINH (THEO CÔNG VĂN ${[(inc.nls || inc.ai) && '3456', inc.atm && '6206'].filter(Boolean).join(', ')})**`,
+        f,
+        { before: 200, after: 80, jc: 'left' },
+      ) +
       tableXml(rows, [0.07, 0.25, 0.48, 0.2], W, f) +
       paraXml('**LƯU Ý AN TOÀN TÂM LÍ VÀ BẢO VỆ DỮ LIỆU HỌC SINH**', f, { before: 200, after: 60, jc: 'left' }) +
       parasXml(SAFETY_RULES.map((x) => `- ${x}`).join('\n'), f)
@@ -368,8 +470,7 @@ export const DISABILITY_LABELS: [string, string][] = [
 
 export async function buildInclusive(
   d: LoadedDoc,
-  grade: string,
-  lesson: SgkEntry | null,
+  ctx: LessonCtx,
   acc: { types: string[]; notes: string },
   mode: 'column' | 'end',
   onProgress: (m: string) => void,
@@ -385,8 +486,9 @@ export async function buildInclusive(
   onProgress('AI đang soạn nội dung điều chỉnh cho học sinh khuyết tật…')
   const out = await api<InclusiveOut>({
     task: 'inclusive',
-    grade,
-    lesson: lesson ? lessonLabel(lesson) : '',
+    subject: ctx.subject,
+    grade: ctx.grade,
+    lesson: ctx.label,
     accommodation: acc,
     mode,
     tables: mode === 'column' ? need.map(({ a, index }) => ({ index, heading: a.heading, gvHs: a.gvHs, sanPham: a.sanPham })) : [],
@@ -422,6 +524,72 @@ export async function buildInclusive(
     edits.push({ start: doc.bodyEnd, end: doc.bodyEnd, text: block })
   }
   return { xml: applyEdits(xml, edits), tables, activities: (out.hoatDong || []).length, notes }
+}
+
+// ---------------- TRANG SGK TẢI LÊN: AI ĐỌC (VISION) ----------------
+
+/**
+ * Đọc nội dung các trang SGK giáo viên tải lên. Trang PDF đã có lớp chữ thì dùng luôn (không tốn lượt AI);
+ * trang ảnh / PDF scan gửi AI đọc theo lô 3 trang (mỗi lần gọi dưới giới hạn dung lượng & thời gian của máy chủ).
+ */
+export async function readSgkPages(
+  pages: SgkPage[],
+  subject: string,
+  grade: string,
+  onProgress: (m: string) => void,
+): Promise<{ text: string; tenBai: string }> {
+  const texts: string[] = new Array(pages.length).fill('')
+  let tenBai = ''
+  const need: number[] = []
+  pages.forEach((p, k) => (p.text.replace(/\s+/g, '').length >= 120 ? (texts[k] = p.text) : need.push(k)))
+  const BATCH = 3
+  for (let i = 0; i < need.length; i += BATCH) {
+    const ids = need.slice(i, i + BATCH)
+    onProgress(`AI đang đọc trang SGK ${i + 1}${ids.length > 1 ? `–${i + ids.length}` : ''}/${need.length}…`)
+    const r = await api<{ tenBai?: string; pages?: { trang?: string; text?: string }[] }>({
+      task: 'ocr',
+      subject,
+      grade,
+      images: ids.map((k) => ({ mime: 'image/jpeg', data: pages[k].img.replace(/^data:[^,]+,/, '') })),
+    })
+    tenBai = tenBai || String(r.tenBai || '').trim()
+    ids.forEach((k, j) => {
+      const pg = r.pages?.[j]
+      texts[k] = pg?.text ? `${pg.trang ? `[Trang ${pg.trang}]\n` : ''}${pg.text}` : ''
+    })
+  }
+  const text = texts
+    .map((t, k) => (t.trim() ? `--- Ảnh ${k + 1}\n${t.trim()}` : ''))
+    .filter(Boolean)
+    .join('\n\n')
+  if (!text) throw new Error('AI không đọc được chữ nào trên các trang SGK — hãy chụp rõ, thẳng trang sách rồi thử lại.')
+  return { text, tenBai }
+}
+
+// ---------------- QUY TRÌNH KHÉP KÍN (PHẦN 1) ----------------
+
+export type PipelineStep = 'sgk' | 'integrate' | 'review' | 'fix'
+
+export interface PipelineResult {
+  /** bản thảo đã tích hợp (chưa sửa lỗi) — mọi lần xuất dựng từ bản này + các lỗi được chọn */
+  draft: LoadedDoc
+  errors: ReviewError[]
+  report: IntegrateReport
+  lessonTitle?: string
+}
+
+/**
+ * Tích hợp nội dung mới → đối chiếu & rà soát lỗi theo SGK trên CHÍNH bản đã tích hợp (kiểm luôn phần vừa chèn)
+ * → các lỗi sửa được tự động được chọn sẵn để sửa trực tiếp trên bản thảo khi xuất file.
+ */
+export async function runPipeline(d: LoadedDoc, ctx: LessonCtx, inc: IncludeOpts, onProgress: (step: PipelineStep, m: string) => void): Promise<PipelineResult> {
+  onProgress('integrate', 'Đang tích hợp nội dung mới…')
+  const { xml, report } = await buildIntegration(d, d.xml, ctx, inc, (m) => onProgress('integrate', m))
+  const draft: LoadedDoc = { name: d.name, bytes: d.bytes, xml, doc: parseDocument(xml) }
+  onProgress('review', 'AI đang rà soát giáo án theo SGK…')
+  const r = await reviewLesson(draft, ctx, (m) => onProgress('review', m))
+  onProgress('fix', 'Đang sửa lỗi trên bản thảo…')
+  return { draft, errors: r.errors, report, lessonTitle: r.lessonTitle }
 }
 
 export function baseName(name: string): string {

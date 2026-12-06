@@ -1,0 +1,16 @@
+{
+  "name": "Trợ lý giáo viên — THPT Số 1 Tư Nghĩa",
+  "short_name": "Trợ lý giáo viên",
+  "description": "Soạn kế hoạch bài dạy tích hợp năng lực số – AI, thi thử trực tuyến, chấm phiếu trắc nghiệm, bảng giảng cho giáo viên THPT Số 1 Tư Nghĩa.",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f8f5",
+  "theme_color": "#0b3d2e",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

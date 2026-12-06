@@ -33,12 +33,12 @@ export const MODULES: AppModule[] = [
   {
     id: 'khbd',
     title: 'Soạn KHBD – Năng lực số, An toàn mạng, AI',
-    desc: 'Giữ nguyên giáo án Word gốc, rà soát lỗi đối chiếu SGK KNTT và chèn tích hợp NLS – ATM – AI đúng vị trí.',
+    desc: 'Một quy trình: tải giáo án Word → AI tích hợp NLS – AI – ATM – PPCT, rà soát theo SGK (mọi môn), tự sửa lỗi → xuất Word giữ nguyên định dạng.',
     path: '/khbd',
     group: 'soan-giang',
     icon: 'doc',
     status: 'ready',
-    keywords: ['khbd', 'kế hoạch bài dạy', 'giáo án', 'năng lực số', 'nls', 'an toàn mạng', 'atm', 'trí tuệ nhân tạo', 'ai', 'rà soát', 'word'],
+    keywords: ['khbd', 'kế hoạch bài dạy', 'giáo án', 'năng lực số', 'nls', 'an toàn mạng', 'atm', 'trí tuệ nhân tạo', 'ai', 'rà soát', 'word', 'ppct', 'sgk', 'môn khác'],
   },
   {
     id: 'khbd-hoa-nhap',

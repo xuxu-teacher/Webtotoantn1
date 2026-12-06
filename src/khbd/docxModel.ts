@@ -227,7 +227,7 @@ export function activityTables(doc: DocModel): ActivityTable[] {
     out.push({
       table: t,
       headerTexts: head,
-      hasNls: head.some((h) => NLS_HEAD.test(h)),
+      hasNls: head.some((h) => NLS_HEAD.test(h) || /(^|[^A-Za-zÀ-ỹ])(AI|ATM)([^A-Za-zÀ-ỹ]|$)/.test(h)),
       hasKt: head.some((h) => KT_HEAD.test(h)),
       heading: headingBefore(doc, t.start),
       gvHs: col(0).slice(0, 2200),
@@ -283,7 +283,7 @@ export function activityBlocks(doc: DocModel): ActivityBlock[] {
       .filter(Boolean)
       .join('\n')
       .slice(0, 1400)
-    const hasNls = inside.some((p) => /Tích\s*hợp\s*(NLS|năng\s*lực\s*số)/i.test(p.text)) || activityTables(doc).some((a) => a.hasNls && a.table.start > h.start && a.table.start < nextStart)
+    const hasNls = inside.some((p) => /Tích\s*hợp\s*(NLS|năng\s*lực\s*số|ATM|AI\b)/i.test(p.text)) || activityTables(doc).some((a) => a.hasNls && a.table.start > h.start && a.table.start < nextStart)
     return { id: `A${k + 1}`, head: h, goal, excerpt, hasNls }
   })
 }
