@@ -164,7 +164,7 @@ function jpegToPdf(jpg: { bytes: Uint8Array; w: number; h: number }, title: stri
   push('\nendstream\nendobj\n')
   const content = `q ${PW} 0 0 ${PH} 0 0 cm /Im0 Do Q`
   obj(5, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`)
-  obj(6, `<< /Title (Phieu tra loi - ${t}) /Producer (Cham phieu - web to Toan) >>`)
+  obj(6, `<< /Title (Phieu tra loi - ${t}) /Producer (Cham phieu - Tro ly giao vien) >>`)
   const xref = len
   let x = `xref\n0 7\n0000000000 65535 f \n`
   for (let i = 1; i <= 6; i++) x += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`

@@ -96,7 +96,7 @@ export function sheetDocxDocument(png: Uint8Array, h: SheetHeader): Document {
     ],
   })
   return new Document({
-    creator: 'Chấm phiếu – web tổ Toán',
+    creator: 'Chấm phiếu – Trợ lý giáo viên',
     title: 'Phiếu trả lời trắc nghiệm – chuẩn dạng trường',
     styles: { default: { document: { run: { font: FONT, size: 24 } } } },
     sections: [

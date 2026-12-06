@@ -54,7 +54,7 @@ export default function LoginPage() {
     <div className="container">
       <div className="card auth-box">
         <h2>{mode === 'login' ? 'Đăng nhập giáo viên' : mode === 'signup' ? 'Đăng ký tài khoản giáo viên' : 'Quên mật khẩu'}</h2>
-        <p style={{ fontSize: 13.5 }}>Phần chấm phiếu chỉ dành cho giáo viên tổ Toán đã được quản trị viên duyệt.</p>
+        <p style={{ fontSize: 13.5 }}>Phần chấm phiếu chỉ dành cho giáo viên đã được quản trị viên duyệt.</p>
         <form onSubmit={submit}>
           {mode === 'signup' && (
             <>

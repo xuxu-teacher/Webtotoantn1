@@ -108,8 +108,8 @@ export class App {
   private renderHeader() {
     const hd = this.header;
     hd.textContent = '';
-    // về Bảng điều khiển web tổ Toán (khi chạy trong web tổ Toán)
-    if (location.pathname.startsWith('/bang-giang')) hd.append(h('a', { class: 'home-btn', href: '/', title: 'Về bảng điều khiển web tổ Toán' }, '⌂'));
+    // về Bảng điều khiển Trợ lý giáo viên (khi chạy trong web Trợ lý giáo viên)
+    if (location.pathname.startsWith('/bang-giang')) hd.append(h('a', { class: 'home-btn', href: '/', title: 'Về bảng điều khiển Trợ lý giáo viên' }, '⌂'));
     hd.append(h('button', { class: 'logo-btn' + (this.view === 'library' ? ' on' : ''), type: 'button', title: t('library'), onclick: () => this.showLibrary() },
       h('span', { class: 'logo-img', html: LOGO_SVG }), h('span', { class: 'logo-txt' }, t('library'))));
     const tabs = h('div', { class: 'tabs', role: 'tablist' });
