@@ -45,7 +45,7 @@ export async function exportPdf(pages: Page[], onProgress?: (i: number, n: numbe
   }
   onProgress?.(pages.length, pages.length);
   pdf.setProducer('Bảng viết đa năng');
-  pdf.setCreator('Bảng viết đa năng – Tổ Toán THPT Số 1 Tư Nghĩa');
+  pdf.setCreator('Bảng viết đa năng – Trợ lý giáo viên THPT Số 1 Tư Nghĩa');
   const bytes = await pdf.save();
   return new Blob([bytes as BlobPart], { type: 'application/pdf' });
 }

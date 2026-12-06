@@ -1,28 +1,35 @@
 /**
- * Phân hệ Soạn KHBD — 2 phần độc lập:
- *  1. Rà soát lỗi theo SGK & tích hợp NLS – ATM – AI (giữ nguyên giáo án Word gốc)
+ * Phân hệ Soạn KHBD — 2 phần:
+ *  1. MỘT quy trình khép kín: tải giáo án + chọn tích hợp → AI tự chạy: tích hợp NLS – AI – ATM – PPCT
+ *     → đối chiếu & rà soát lỗi theo SGK → tự sửa lỗi trên bản thảo → xem tóm tắt → xuất Word.
+ *     Nguồn SGK: thư viện SGK Toán Kết nối tri thức có sẵn, HOẶC trang SGK giáo viên tải lên / dán (môn khác).
  *  2. Tích hợp giáo dục hòa nhập (cột điều chỉnh cho HSKT hoặc phụ lục cuối bài)
  */
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import './khbd.css'
 import {
   DISABILITY_LABELS,
   GROUP_NAMES,
   SGK,
+  SUBJECTS,
   applyFixes,
   baseName,
   buildInclusive,
-  buildIntegration,
   guessLesson,
+  includeTag,
   lessonLabel,
   loadDocx,
-  reviewLesson,
+  readSgkPages,
+  runPipeline,
   saveDocx,
 } from './flows'
-import type { IntegrateReport, LoadedDoc, ReviewError, SgkEntry } from './flows'
+import type { IncludeOpts, LessonCtx, LoadedDoc, PipelineResult, PipelineStep, ReviewError, SgkEntry } from './flows'
 import { activityTables } from './docxModel'
+import { SGK_ACCEPT, filesFromClipboard, filesToSgkPages, readClipboardImages } from './sgkPages'
+import type { SgkPage } from './sgkPages'
 
 type Tab = 'nls' | 'hoa-nhap'
+type SgkMode = 'lib' | 'upload'
 
 function download(blob: Blob, name: string) {
   const a = document.createElement('a')
@@ -82,26 +89,13 @@ function Drop({ onFile, file, hint }: { onFile: (f: File) => void; file: string;
   )
 }
 
-function LessonPicker({ grade, setGrade, lesson, setLesson }: { grade: string; setGrade: (g: string) => void; lesson: SgkEntry | null; setLesson: (e: SgkEntry | null) => void }) {
+/** Chọn bài trong thư viện SGK Toán (khối lớp chọn ở ô "Khối lớp" phía trên) */
+function LessonPicker({ grade, lesson, setLesson }: { grade: string; lesson: SgkEntry | null; setLesson: (e: SgkEntry | null) => void }) {
   const list = useMemo(() => SGK.filter((e) => String(e.grade) === grade), [grade])
   return (
     <div className="kh-row">
-      <label className="kh-field small">
-        <span>Khối lớp</span>
-        <select
-          value={grade}
-          onChange={(e) => {
-            setGrade(e.target.value)
-            setLesson(null)
-          }}
-        >
-          <option value="10">Lớp 10</option>
-          <option value="11">Lớp 11</option>
-          <option value="12">Lớp 12</option>
-        </select>
-      </label>
       <label className="kh-field grow">
-        <span>Bài học trong SGK Kết nối tri thức (để đối chiếu)</span>
+        <span>Bài học trong SGK Toán Kết nối tri thức (để đối chiếu)</span>
         <select value={lesson?.file || ''} onChange={(e) => setLesson(list.find((x) => x.file === e.target.value) || null)}>
           <option value="">— Chưa xác định (AI chỉ rà soát theo nội dung giáo án) —</option>
           {list.map((e) => (
@@ -115,19 +109,189 @@ function LessonPicker({ grade, setGrade, lesson, setLesson }: { grade: string; s
   )
 }
 
+function SubjectGrade({ subject, setSubject, grade, setGrade }: { subject: string; setSubject: (s: string) => void; grade: string; setGrade: (g: string) => void }) {
+  return (
+    <div className="kh-row">
+      <label className="kh-field grow">
+        <span>Môn học</span>
+        <select value={subject} onChange={(e) => setSubject(e.target.value)}>
+          {SUBJECTS.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="kh-field small">
+        <span>Khối lớp</span>
+        <select value={grade} onChange={(e) => setGrade(e.target.value)}>
+          <option value="10">Lớp 10</option>
+          <option value="11">Lớp 11</option>
+          <option value="12">Lớp 12</option>
+        </select>
+      </label>
+    </div>
+  )
+}
+
+/** Khung tải trang SGK: ảnh / PDF, kéo thả, bấm chọn, dán Ctrl + V (cả khi không bấm vào khung) */
+function SgkPagesBox({ pages, setPages, setErr }: { pages: SgkPage[]; setPages: (f: (p: SgkPage[]) => SgkPage[]) => void; setErr: (m: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+  const [loading, setLoading] = useState('')
+  const countRef = useRef(pages.length)
+  countRef.current = pages.length
+
+  async function add(files: File[]) {
+    if (!files.length) return
+    setErr('')
+    setLoading('Đang xử lý ảnh…')
+    try {
+      const got = await filesToSgkPages(files, countRef.current, setLoading)
+      setPages((p) => [...p, ...got])
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setLoading('')
+    }
+  }
+  const addRef = useRef(add)
+  addRef.current = add
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const files = filesFromClipboard(e.clipboardData)
+      if (!files.length) return // dán chữ vào ô nhập: để trình duyệt xử lý bình thường
+      e.preventDefault()
+      void addRef.current(files)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
+
+  const move = (k: number, d: number) =>
+    setPages((p) => {
+      const q = p.slice()
+      const j = k + d
+      if (j < 0 || j >= q.length) return p
+      ;[q[k], q[j]] = [q[j], q[k]]
+      return q
+    })
+
+  return (
+    <div className="kh-sgkbox">
+      <div
+        className={`kh-drop ${over ? 'over' : ''}`}
+        onClick={() => ref.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => {
+          e.preventDefault()
+          setOver(false)
+          void add(Array.from(e.dataTransfer.files || []))
+        }}
+        role="button"
+        tabIndex={0}
+      >
+        <input
+          ref={ref}
+          type="file"
+          accept={SGK_ACCEPT}
+          multiple
+          hidden
+          onChange={(e) => {
+            void add(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        <span className="kh-drop-ic">📖</span>
+        <span>
+          <b>Kéo thả, bấm để chọn, hoặc nhấn Ctrl + V để dán ảnh trang SGK</b>
+          <small>Ảnh .png .jpg .jpeg .webp hoặc file PDF — chụp thẳng, rõ chữ các trang của bài dạy (tối đa 30 trang).</small>
+        </span>
+      </div>
+      <div className="kh-row" style={{ marginTop: 8 }}>
+        <button
+          type="button"
+          className="kh-link"
+          onClick={async () => {
+            try {
+              await add(await readClipboardImages())
+            } catch (e) {
+              setErr((e as Error).message)
+            }
+          }}
+        >
+          📋 Dán ảnh từ clipboard
+        </button>
+        {pages.length > 0 && (
+          <button type="button" className="kh-link" onClick={() => setPages(() => [])}>
+            Xoá hết trang
+          </button>
+        )}
+        {loading && (
+          <span className="kh-meta">
+            <span className="kh-spin" /> {loading}
+          </span>
+        )}
+      </div>
+      {pages.length > 0 && (
+        <ol className="kh-thumbs">
+          {pages.map((p, k) => (
+            <li key={p.id} title={p.name}>
+              <img src={p.img} alt={p.name} />
+              <span className="kh-thumb-n">{k + 1}</span>
+              {p.text.replace(/\s+/g, '').length >= 120 && <span className="kh-thumb-t">có chữ</span>}
+              <span className="kh-thumb-ac">
+                <button type="button" onClick={() => move(k, -1)} disabled={k === 0} aria-label="Lên trước">
+                  ‹
+                </button>
+                <button type="button" onClick={() => setPages((q) => q.filter((x) => x.id !== p.id))} aria-label="Xoá trang">
+                  ×
+                </button>
+                <button type="button" onClick={() => move(k, 1)} disabled={k === pages.length - 1} aria-label="Ra sau">
+                  ›
+                </button>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+const STEP_LABEL: Record<PipelineStep, string> = {
+  sgk: 'Đọc trang SGK',
+  integrate: 'Tích hợp nội dung mới',
+  review: 'Đối chiếu & rà soát theo SGK',
+  fix: 'Tự sửa lỗi trên bản thảo',
+}
+
 export default function KhbdStudio() {
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get('phan') === '2' ? 'hoa-nhap' : 'nls'))
-  // tài liệu chung
-  const [doc1, setDoc1] = useState<LoadedDoc | null>(null)
+  // ngữ cảnh bài học (dùng chung 2 phần)
+  const [subject, setSubjectRaw] = useState('Toán')
   const [grade, setGrade] = useState('12')
+  const [sgkMode, setSgkMode] = useState<SgkMode>('lib')
   const [lesson, setLesson] = useState<SgkEntry | null>(null)
+  const [lessonName, setLessonName] = useState('')
+  const [pages, setPages] = useState<SgkPage[]>([])
+  const [sgkCache, setSgkCache] = useState<{ key: string; text: string } | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   // phần 1
-  const [errors, setErrors] = useState<ReviewError[] | null>(null)
+  const [doc1, setDoc1] = useState<LoadedDoc | null>(null)
+  const [inc, setInc] = useState<IncludeOpts>({ nls: true, ai: true, atm: true })
+  const [ppct, setPpct] = useState('')
+  const [step, setStep] = useState<PipelineStep | null>(null)
+  const [runSteps, setRunSteps] = useState<PipelineStep[]>([])
+  const [result, setResult] = useState<(PipelineResult & { key: string }) | null>(null)
   const [picked, setPicked] = useState<Set<number>>(new Set())
-  const [doIntegrate, setDoIntegrate] = useState(true)
-  const [result1, setResult1] = useState<{ blob: Blob; name: string; fixes: number; report: IntegrateReport | null } | null>(null)
+  const [exported, setExported] = useState<{ blob: Blob; name: string; fixes: number; skipped: number } | null>(null)
   // phần 2
   const [doc2, setDoc2] = useState<LoadedDoc | null>(null)
   const [types, setTypes] = useState<string[]>([])
@@ -135,56 +299,96 @@ export default function KhbdStudio() {
   const [mode, setMode] = useState<'column' | 'end'>('column')
   const [result2, setResult2] = useState<{ blob: Blob; name: string; info: string } | null>(null)
 
+  const isMath = subject === 'Toán'
+  const useUpload = !isMath || sgkMode === 'upload'
+  function changeGrade(g: string) {
+    setGrade(g)
+    if (lesson && String(lesson.grade) !== g) setLesson(null)
+  }
+  function setSubject(s: string) {
+    setSubjectRaw(s)
+    if (s !== 'Toán') setSgkMode('upload')
+  }
+
+  const ctx: LessonCtx = useUpload
+    ? { subject, grade, label: lessonName.trim() ? `${subject} ${grade} – ${lessonName.trim()}` : '', sgkText: sgkCache?.text, ppct: ppct.trim() || undefined }
+    : { subject, grade, label: lesson ? lessonLabel(lesson) : '', sgkFile: lesson?.file, ppct: ppct.trim() || undefined }
+  const pagesKey = `${subject}|${grade}|${pages.map((p) => p.id).join(',')}`
+  const runKey = JSON.stringify([doc1?.name, subject, grade, useUpload, lesson?.file, lessonName.trim(), pagesKey, inc, ppct.trim()])
+  const tag = includeTag(inc)
+
   async function pickFile1(f: File) {
     setErr('')
-    setErrors(null)
-    setResult1(null)
+    setResult(null)
+    setExported(null)
     try {
       const d = await loadDocx(f, f.name)
       setDoc1(d)
-      const g = guessLesson(d.doc)
-      if (g) {
-        setGrade(String(g.grade))
-        setLesson(g)
-      } else setLesson(null)
+      if (isMath) {
+        const g = guessLesson(d.doc)
+        if (g) {
+          setGrade(String(g.grade))
+          setLesson(g)
+        } else setLesson(null)
+      }
     } catch (e) {
       setErr((e as Error).message)
     }
   }
 
-  async function runReview() {
+  async function runAll() {
     if (!doc1) return
+    if (useUpload && !pages.length && !confirm('Chưa có trang SGK nào — AI chỉ rà soát theo kiến thức chuẩn của môn và nội dung giáo án. Tiếp tục?')) return
     setErr('')
+    setResult(null)
+    setExported(null)
+    const needOcr = useUpload && pages.length > 0 && sgkCache?.key !== pagesKey
+    setRunSteps([...(needOcr ? (['sgk'] as PipelineStep[]) : []), 'integrate', 'review', 'fix'])
+    setStep(needOcr ? 'sgk' : 'integrate')
     setBusy('Đang chuẩn bị…')
     try {
-      const r = await reviewLesson(doc1, grade, lesson, setBusy)
-      setErrors(r.errors)
+      let c = ctx
+      let name = lessonName.trim()
+      if (useUpload && pages.length) {
+        let text = sgkCache?.key === pagesKey ? sgkCache.text : ''
+        if (!text) {
+          setStep('sgk')
+          const r = await readSgkPages(pages, subject, grade, setBusy)
+          text = r.text
+          setSgkCache({ key: pagesKey, text })
+          if (!name && r.tenBai) {
+            name = r.tenBai
+            setLessonName(r.tenBai)
+          }
+        }
+        c = { ...c, sgkText: text, label: name ? `${subject} ${grade} – ${name}` : c.label }
+      }
+      const r = await runPipeline(doc1, c, inc, (s, m) => {
+        setStep(s)
+        setBusy(m)
+      })
+      // tự sửa: chọn sẵn mọi lỗi sửa được trực tiếp trong file
       setPicked(new Set(r.errors.map((e, k) => (e.canApply ? k : -1)).filter((k) => k >= 0)))
+      setResult({ ...r, key: JSON.stringify([doc1.name, subject, grade, useUpload, lesson?.file, name, pagesKey, inc, ppct.trim()]) })
     } catch (e) {
       setErr((e as Error).message)
     } finally {
+      setStep(null)
       setBusy('')
     }
   }
 
-  async function runExport1() {
-    if (!doc1) return
+  async function exportWord() {
+    if (!result) return
     setErr('')
-    setBusy('Đang sửa lỗi trong file…')
+    setBusy('Đang sửa lỗi và đóng gói file Word…')
     try {
-      const chosen = (errors || []).filter((_e, k) => picked.has(k))
-      const fx = applyFixes(doc1, chosen)
-      let xml = fx.xml
-      let report: IntegrateReport | null = null
-      if (doIntegrate) {
-        const r = await buildIntegration(doc1, xml, grade, lesson, setBusy)
-        xml = r.xml
-        report = r.report
-      }
-      setBusy('Đang đóng gói file Word…')
-      const blob = await saveDocx(doc1, xml)
-      const name = `${baseName(doc1.name)}${doIntegrate ? ' (NLS-ATM-AI)' : ' (da sua loi)'}.docx`
-      setResult1({ blob, name, fixes: fx.applied, report })
+      const chosen = result.errors.filter((_e, k) => picked.has(k))
+      const fx = applyFixes(result.draft, chosen)
+      const blob = await saveDocx(result.draft, fx.xml)
+      const t = result.report.tag ? result.report.tag.replace(/ – /g, '-') : 'da ra soat'
+      const name = `${baseName(result.draft.name)} (${t}).docx`
+      setExported({ blob, name, fixes: fx.applied, skipped: fx.skipped })
       download(blob, name)
     } catch (e) {
       setErr((e as Error).message)
@@ -194,8 +398,8 @@ export default function KhbdStudio() {
   }
 
   async function sendToPart2() {
-    if (!result1) return
-    setDoc2(await loadDocx(result1.blob, result1.name))
+    if (!exported) return
+    setDoc2(await loadDocx(exported.blob, exported.name))
     setResult2(null)
     setTab('hoa-nhap')
   }
@@ -206,10 +410,12 @@ export default function KhbdStudio() {
     try {
       const d = await loadDocx(f, f.name)
       setDoc2(d)
-      const g = guessLesson(d.doc)
-      if (g) {
-        setGrade(String(g.grade))
-        setLesson(g)
+      if (isMath) {
+        const g = guessLesson(d.doc)
+        if (g) {
+          setGrade(String(g.grade))
+          setLesson(g)
+        }
       }
     } catch (e) {
       setErr((e as Error).message)
@@ -222,10 +428,10 @@ export default function KhbdStudio() {
     setErr('')
     setBusy('Đang chuẩn bị…')
     try {
-      const r = await buildInclusive(doc2, grade, lesson, { types, notes }, mode, setBusy)
+      const r = await buildInclusive(doc2, ctx, { types, notes }, mode, setBusy)
       setBusy('Đang đóng gói file Word…')
       const blob = await saveDocx(doc2, r.xml)
-      const name = `${baseName(doc2.name).replace(/ \(NLS-ATM-AI\)$/, '')} (hoa nhap).docx`
+      const name = `${baseName(doc2.name).replace(/ \((?:NLS|ATM|AI)[^)]*\)$| \(da ra soat\)$/, '')} (hoa nhap).docx`
       const info =
         mode === 'column'
           ? `Đã thêm cột "Điều chỉnh cho HSKT" vào ${r.tables} bảng hoạt động.`
@@ -241,26 +447,47 @@ export default function KhbdStudio() {
 
   const tables1 = doc1 ? activityTables(doc1.doc).length : 0
   const tables2 = doc2 ? activityTables(doc2.doc).length : 0
-  const grouped = useMemo(() => {
-    const g = new Map<number, { e: ReviewError; k: number }[]>()
-    ;(errors || []).forEach((e, k) => {
-      const arr = g.get(e.nhom) || []
-      arr.push({ e, k })
-      g.set(e.nhom, arr)
-    })
-    return [...g.entries()].sort((a, b) => a[0] - b[0])
-  }, [errors])
+  const fixable = useMemo(() => (result?.errors || []).map((e, k) => ({ e, k })).filter((x) => x.e.canApply), [result])
+  const manual = useMemo(() => (result?.errors || []).map((e, k) => ({ e, k })).filter((x) => !x.e.canApply), [result])
+  const steps = runSteps
+  const stepIdx = step ? steps.indexOf(step) : -1
+
+  const errItem = ({ e, k }: { e: ReviewError; k: number }, checkable: boolean) => (
+    <label key={k} className={`kh-err ${checkable ? '' : 'manual'}`}>
+      {checkable && (
+        <input
+          type="checkbox"
+          checked={picked.has(k)}
+          onChange={(ev) => {
+            const s = new Set(picked)
+            if (ev.target.checked) s.add(k)
+            else s.delete(k)
+            setPicked(s)
+            setExported(null)
+          }}
+        />
+      )}
+      <span>
+        <span className="kh-grp-tag">{GROUP_NAMES[e.nhom] || 'Khác'}</span>
+        <span className="kh-diff">
+          <del>{e.sai}</del> → <ins>{e.sua || '(xoá)'}</ins>
+        </span>
+        <small>{e.lyDo}</small>
+        <small className="kh-ctx">Đoạn: “{e.context}”</small>
+      </span>
+    </label>
+  )
 
   return (
     <div className="kh">
       <section className="kh-head">
         <div>
           <h1>Soạn kế hoạch bài dạy</h1>
-          <p>Giữ nguyên giáo án Word của cô/thầy — chỉ sửa lỗi đã duyệt và chèn thêm nội dung đúng vị trí.</p>
+          <p>Giữ nguyên giáo án Word của cô/thầy — AI tích hợp nội dung mới, rà soát theo SGK và sửa lỗi ngay trên bản thảo.</p>
         </div>
         <div className="kh-tabs" role="tablist">
           <button role="tab" className={tab === 'nls' ? 'on' : ''} onClick={() => setTab('nls')}>
-            <b>Phần 1</b> Rà soát &amp; tích hợp NLS – ATM – AI
+            <b>Phần 1</b> Tích hợp – rà soát – xuất Word
           </button>
           <button role="tab" className={tab === 'hoa-nhap' ? 'on' : ''} onClick={() => setTab('hoa-nhap')}>
             <b>Phần 2</b> Giáo dục hòa nhập (HSKT)
@@ -276,7 +503,7 @@ export default function KhbdStudio() {
           </button>
         </div>
       )}
-      {busy && (
+      {busy && !step && (
         <div className="kh-alert busy">
           <span className="kh-spin" /> {busy}
         </div>
@@ -286,124 +513,231 @@ export default function KhbdStudio() {
         <>
           <section className="kh-card">
             <h2>
-              <span className="kh-n">1</span> Giáo án gốc
+              <span className="kh-n">1</span> Giáo án gốc &amp; tùy chọn tích hợp
             </h2>
-            <Drop onFile={pickFile1} file={doc1?.name || ''} hint="Giáo án có sẵn của cô/thầy — nội dung, bố cục, công thức, hình vẽ được giữ nguyên." />
+            <Drop onFile={pickFile1} file={doc1?.name || ''} hint="Giáo án có sẵn của cô/thầy — nội dung, bố cục, bảng biểu, công thức, hình vẽ được giữ nguyên." />
             {doc1 && (
+              <p className="kh-meta">
+                {doc1.doc.paras.length} đoạn · {tables1} bảng hoạt động (GV–HS | Sản phẩm)
+              </p>
+            )}
+            <SubjectGrade subject={subject} setSubject={setSubject} grade={grade} setGrade={changeGrade} />
+
+            <h3 className="kh-sub">Nội dung tích hợp</h3>
+            <div className="kh-chips">
+              {(
+                [
+                  ['nls', 'Năng lực số (CV 3456)'],
+                  ['ai', 'Trí tuệ nhân tạo – AI'],
+                  ['atm', 'An toàn thông tin – an toàn mạng (CV 6206)'],
+                ] as [keyof IncludeOpts, string][]
+              ).map(([k, label]) => (
+                <label key={k} className={`kh-chip ${inc[k] ? 'on' : ''}`}>
+                  <input type="checkbox" checked={inc[k]} onChange={(e) => setInc((o) => ({ ...o, [k]: e.target.checked }))} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <div className="kh-row">
+              <label className="kh-field grow">
+                <span>Tiết theo phân phối chương trình (PPCT) — không bắt buộc</span>
+                <input type="text" value={ppct} onChange={(e) => setPpct(e.target.value)} placeholder="VD: Tiết 23, 24 (2 tiết)" />
+              </label>
+            </div>
+            <p className="kh-desc">
+              {tag ? (
+                <>
+                  Thêm mã {tag} vào Mục tiêu, học liệu số vào Thiết bị, cột “{tag}” vào các bảng hoạt động (bảng không rộng ra), dòng tích hợp sau “a) Mục
+                  tiêu” của từng hoạt động, bảng kiểm và lưu ý an toàn dữ liệu ở cuối bài.
+                </>
+              ) : (
+                'Không chọn nội dung tích hợp — chỉ rà soát và sửa lỗi theo SGK.'
+              )}
+              {ppct.trim() ? ' Ghi thời lượng theo PPCT dưới tên bài (nếu giáo án chưa có) và đối chiếu số tiết khi rà soát.' : ''}
+            </p>
+          </section>
+
+          <section className="kh-card">
+            <h2>
+              <span className="kh-n">2</span> Sách giáo khoa để đối chiếu
+            </h2>
+            <div className="kh-modes">
+              <label className={`kh-mode ${!useUpload ? 'on' : ''} ${isMath ? '' : 'off'}`}>
+                <input type="radio" name="sgk" disabled={!isMath} checked={!useUpload} onChange={() => setSgkMode('lib')} />
+                <span>
+                  <b>Thư viện SGK Toán có sẵn</b>
+                  <small>{isMath ? 'Toán 10–12 Kết nối tri thức — chọn bài, máy tự lấy văn bản SGK.' : 'Chỉ có cho môn Toán (Kết nối tri thức).'}</small>
+                </span>
+              </label>
+              <label className={`kh-mode ${useUpload ? 'on' : ''}`}>
+                <input type="radio" name="sgk" checked={useUpload} onChange={() => setSgkMode('upload')} />
+                <span>
+                  <b>Tải trang SGK của bài học</b>
+                  <small>Dành cho môn khác / sách chưa có sẵn: ảnh, PDF hoặc dán Ctrl + V — AI đọc trang sách làm căn cứ đối chiếu.</small>
+                </span>
+              </label>
+            </div>
+            {useUpload ? (
               <>
-                <LessonPicker grade={grade} setGrade={setGrade} lesson={lesson} setLesson={setLesson} />
-                <p className="kh-meta">
-                  {doc1.doc.paras.length} đoạn · {tables1} bảng hoạt động (GV–HS | Sản phẩm)
-                  {lesson ? ` · đối chiếu: ${lessonLabel(lesson)}` : ''}
-                </p>
+                <SgkPagesBox
+                  pages={pages}
+                  setPages={(f) => {
+                    setPages(f)
+                    setSgkCache(null)
+                  }}
+                  setErr={setErr}
+                />
+                <div className="kh-row">
+                  <label className="kh-field grow">
+                    <span>Tên bài học (theo SGK) — để trống, AI tự đọc từ trang sách</span>
+                    <input type="text" value={lessonName} onChange={(e) => setLessonName(e.target.value)} placeholder="VD: Bài 5. Phản ứng oxi hoá – khử (Hoá học 10, Kết nối tri thức)" />
+                  </label>
+                </div>
               </>
+            ) : (
+              <LessonPicker grade={grade} lesson={lesson} setLesson={setLesson} />
             )}
           </section>
 
           <section className={`kh-card ${doc1 ? '' : 'dim'}`}>
             <h2>
-              <span className="kh-n">2</span> Rà soát lỗi theo SGK
+              <span className="kh-n">3</span> Xử lý tự động
             </h2>
             <p className="kh-desc">
-              Kiểm tra 5 nhóm lỗi: tên bài – chương – mục tiêu chép nhầm; số hiệu bài tập, số trang, số liệu so với SGK; mã năng lực số; tính
-              toán – lời giải – đáp án; chính tả. Cô/thầy chọn lỗi nào thì máy sửa lỗi đó.
+              AI chạy liền một mạch: {useUpload && pages.length ? 'đọc trang SGK → ' : ''}tích hợp nội dung mới → đối chiếu &amp; rà soát lỗi kiến thức, thuật ngữ, cấu
+              trúc, số hiệu bài tập, chính tả theo SGK (kiểm cả phần vừa chèn) → tự sửa lỗi trực tiếp trên bản thảo.
             </p>
-            <button className="kh-btn" disabled={!doc1 || !!busy} onClick={runReview}>
-              {errors ? 'Rà soát lại' : 'Bắt đầu rà soát'}
+            <button className="kh-btn primary" disabled={!doc1 || !!busy} onClick={runAll}>
+              {result ? 'Chạy lại toàn bộ' : 'Bắt đầu xử lý'}
             </button>
-            {errors && (
-              <div className="kh-errs">
-                {errors.length === 0 ? (
-                  <p className="kh-ok">Không phát hiện lỗi.</p>
-                ) : (
-                  <>
-                    <div className="kh-errs-top">
-                      <b>{errors.length} lỗi</b> · đã chọn sửa {picked.size}
-                      <button className="kh-link" onClick={() => setPicked(new Set(errors.map((e, k) => (e.canApply ? k : -1)).filter((k) => k >= 0)))}>
-                        Chọn tất cả lỗi sửa được
-                      </button>
-                      <button className="kh-link" onClick={() => setPicked(new Set())}>
-                        Bỏ chọn
-                      </button>
-                    </div>
-                    {grouped.map(([g, items]) => (
-                      <div key={g} className="kh-grp">
-                        <h3>
-                          {GROUP_NAMES[g] || 'Khác'} <span>{items.length}</span>
-                        </h3>
-                        {items.map(({ e, k }) => (
-                          <label key={k} className={`kh-err ${e.canApply ? '' : 'manual'}`}>
-                            <input
-                              type="checkbox"
-                              disabled={!e.canApply}
-                              checked={picked.has(k)}
-                              onChange={(ev) => {
-                                const s = new Set(picked)
-                                if (ev.target.checked) s.add(k)
-                                else s.delete(k)
-                                setPicked(s)
-                              }}
-                            />
-                            <span>
-                              <span className="kh-diff">
-                                <del>{e.sai}</del> → <ins>{e.sua || '(xoá)'}</ins>
-                              </span>
-                              <small>{e.lyDo}</small>
-                              <small className="kh-ctx">Đoạn: “{e.context}”</small>
-                              {!e.canApply && <em>Cần cô/thầy tự sửa trong Word (lỗi trong công thức hoặc cần viết lại).</em>}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
+            {step && (
+              <ol className="kh-steps">
+                {steps.map((s, k) => (
+                  <li key={s} className={k < stepIdx ? 'done' : k === stepIdx ? 'on' : ''}>
+                    <span className="kh-step-dot">{k < stepIdx ? '✓' : k + 1}</span>
+                    <span>
+                      <b>{STEP_LABEL[s]}</b>
+                      {k === stepIdx && busy && (
+                        <small>
+                          <span className="kh-spin" /> {busy}
+                        </small>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ol>
             )}
           </section>
 
-          <section className={`kh-card ${doc1 ? '' : 'dim'}`}>
-            <h2>
-              <span className="kh-n">3</span> Tích hợp &amp; xuất file Word
-            </h2>
-            <label className="kh-check">
-              <input type="checkbox" checked={doIntegrate} onChange={(e) => setDoIntegrate(e.target.checked)} />
-              <span>
-                <b>Chèn tích hợp Năng lực số – An toàn mạng – AI</b> (CV 3456, CV 6206)
-                <small>
-                  Thêm mã NLS &amp; nhóm ATM vào Mục tiêu, học liệu số vào Thiết bị, cột “NLS – ATM – AI” vào các bảng hoạt động (bảng không bị
-                  rộng ra), dòng tích hợp sau “a) Mục tiêu” của từng hoạt động, bảng kiểm và lưu ý an toàn dữ liệu ở cuối bài.
-                </small>
-              </span>
-            </label>
-            <button className="kh-btn primary" disabled={!doc1 || !!busy} onClick={runExport1}>
-              Tạo file Word {errors && picked.size ? `(sửa ${picked.size} lỗi)` : ''}
-            </button>
-            {result1 && (
-              <div className="kh-result">
-                <p>
-                  ✓ Đã tải <b>{result1.name}</b>
-                  {result1.fixes ? ` — sửa ${result1.fixes} lỗi` : ''}
-                  {result1.report
-                    ? ` — thêm cột vào ${result1.report.tables} bảng, ${result1.report.activities} dòng tích hợp hoạt động${result1.report.objectives ? ', mã NLS ở Mục tiêu' : ''}${result1.report.checklist ? ', bảng kiểm cuối bài' : ''}.`
-                    : '.'}
-                </p>
-                {result1.report?.notes.map((n) => (
-                  <p key={n} className="kh-note">
-                    {n}
-                  </p>
-                ))}
-                <div className="kh-row">
-                  <button className="kh-btn" onClick={() => download(result1.blob, result1.name)}>
-                    Tải lại
-                  </button>
-                  <button className="kh-btn" onClick={sendToPart2}>
-                    Chuyển file này sang Phần 2 (hòa nhập) →
-                  </button>
+          {result && (
+            <section className="kh-card">
+              <h2>
+                <span className="kh-n">4</span> Tóm tắt &amp; xuất file Word
+              </h2>
+              {result.key !== runKey && <p className="kh-note">Cô/thầy đã đổi giáo án hoặc tùy chọn sau lần chạy này — bấm “Chạy lại toàn bộ” để cập nhật.</p>}
+
+              <div className="kh-sum">
+                <div>
+                  <b>{result.report.tables + result.report.activities + (result.report.objectives ? 1 : 0) + (result.report.checklist ? 1 : 0) + (result.report.hocLieu ? 1 : 0) + (result.report.ppct ? 1 : 0)}</b>
+                  <span>điểm đã tích hợp</span>
+                </div>
+                <div>
+                  <b>{picked.size}</b>
+                  <span>lỗi tự sửa</span>
+                </div>
+                <div className={manual.length ? 'warn' : ''}>
+                  <b>{manual.length}</b>
+                  <span>lỗi cần tự xem</span>
                 </div>
               </div>
-            )}
-          </section>
+
+              <h3 className="kh-sub">Đã tích hợp</h3>
+              <ul className="kh-list">
+                {result.report.ppct && <li>Dòng “Thời lượng: {ppct.trim()} (theo phân phối chương trình)” dưới tên bài.</li>}
+                {result.report.objectives && (
+                  <li>
+                    Mục I. Mục tiêu: mã {result.report.tag} trọng tâm
+                    {result.report.codes.length > 0 && (
+                      <span className="kh-codes">
+                        {result.report.codes.map((c) => (
+                          <code key={c}>{c}</code>
+                        ))}
+                      </span>
+                    )}
+                  </li>
+                )}
+                {result.report.hocLieu && <li>Mục II. Thiết bị dạy học: học liệu số &amp; phần mềm ứng dụng.</li>}
+                {result.report.tables > 0 && (
+                  <li>
+                    Cột “{result.report.tag}” trong {result.report.tables} bảng hoạt động.
+                  </li>
+                )}
+                {result.report.activities > 0 && <li>Dòng “Tích hợp {result.report.tag}” sau mục tiêu của {result.report.activities} hoạt động.</li>}
+                {result.report.checklist && <li>Bảng kiểm đánh giá và lưu ý an toàn dữ liệu học sinh ở cuối giáo án.</li>}
+                {result.report.notes.map((n) => (
+                  <li key={n} className="kh-note">
+                    {n}
+                  </li>
+                ))}
+                {!result.report.tag && !result.report.ppct && !result.report.notes.length && <li>Không tích hợp thêm (chỉ rà soát).</li>}
+              </ul>
+
+              <h3 className="kh-sub">
+                Lỗi đã tự sửa trên bản thảo <span className="kh-count">{fixable.length}</span>
+                {fixable.length > 0 && (
+                  <>
+                    <button className="kh-link" onClick={() => setPicked(new Set(fixable.map((x) => x.k)))}>
+                      Sửa tất cả
+                    </button>
+                    <button className="kh-link" onClick={() => setPicked(new Set())}>
+                      Không sửa lỗi nào
+                    </button>
+                  </>
+                )}
+              </h3>
+              {fixable.length === 0 ? (
+                <p className="kh-ok">Không có lỗi cần sửa tự động.</p>
+              ) : (
+                <>
+                  <p className="kh-desc">Bỏ đánh dấu lỗi nào cô/thầy muốn giữ nguyên như bản gốc.</p>
+                  <div className="kh-errs">{fixable.map((x) => errItem(x, true))}</div>
+                </>
+              )}
+
+              {manual.length > 0 && (
+                <>
+                  <h3 className="kh-sub">
+                    Cần cô/thầy tự xem trong Word <span className="kh-count warn">{manual.length}</span>
+                  </h3>
+                  <p className="kh-desc">Lỗi nằm trong công thức, cần viết lại cả đoạn hoặc cần giáo viên quyết định — máy không tự sửa, gợi ý sửa ở bên phải mũi tên.</p>
+                  <div className="kh-errs">{manual.map((x) => errItem(x, false))}</div>
+                </>
+              )}
+
+              <div className="kh-row" style={{ marginTop: 16 }}>
+                <button className="kh-btn primary" disabled={!!busy} onClick={exportWord}>
+                  Xuất file Word (.docx){picked.size ? ` — sửa ${picked.size} lỗi` : ''}
+                </button>
+              </div>
+              {exported && (
+                <div className="kh-result">
+                  <p>
+                    ✓ Đã tải <b>{exported.name}</b>
+                    {exported.fixes ? ` — đã sửa ${exported.fixes} lỗi` : ''}
+                    {exported.skipped ? ` (bỏ qua ${exported.skipped} lỗi chồng lên lỗi khác — chạy lại để kiểm tra)` : ''}. Định dạng, bảng biểu và công thức gốc được giữ nguyên.
+                  </p>
+                  <div className="kh-row">
+                    <button className="kh-btn" onClick={() => download(exported.blob, exported.name)}>
+                      Tải lại
+                    </button>
+                    <button className="kh-btn" onClick={sendToPart2}>
+                      Chuyển file này sang Phần 2 (hòa nhập) →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
         </>
       ) : (
         <>
@@ -411,10 +745,20 @@ export default function KhbdStudio() {
             <h2>
               <span className="kh-n">1</span> Giáo án
             </h2>
-            <Drop onFile={pickFile2} file={doc2?.name || ''} hint="Giáo án gốc hoặc file đã tích hợp NLS ở Phần 1." />
+            <Drop onFile={pickFile2} file={doc2?.name || ''} hint="Giáo án gốc hoặc file đã xử lý ở Phần 1." />
             {doc2 && (
               <>
-                <LessonPicker grade={grade} setGrade={setGrade} lesson={lesson} setLesson={setLesson} />
+                <SubjectGrade subject={subject} setSubject={setSubject} grade={grade} setGrade={changeGrade} />
+                {isMath && !useUpload ? (
+                  <LessonPicker grade={grade} lesson={lesson} setLesson={setLesson} />
+                ) : (
+                  <div className="kh-row">
+                    <label className="kh-field grow">
+                      <span>Tên bài học</span>
+                      <input type="text" value={lessonName} onChange={(e) => setLessonName(e.target.value)} placeholder="VD: Bài 5. Phản ứng oxi hoá – khử" />
+                    </label>
+                  </div>
+                )}
                 <p className="kh-meta">{tables2} bảng hoạt động (GV–HS | Sản phẩm)</p>
               </>
             )}

@@ -1,4 +1,4 @@
-# Chấm phiếu tô ô — web tổ Toán
+# Chấm phiếu tô ô — Trợ lý giáo viên
 
 Địa chỉ: `<tên miền web tổ>/cham-phieu` (trang soạn KHBD có thêm nút **📷 Chấm phiếu** ở góc trên).
 

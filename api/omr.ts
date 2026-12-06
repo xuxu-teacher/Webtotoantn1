@@ -1,5 +1,5 @@
 /**
- * Vercel Serverless Function (web tổ Toán): ĐỌC CHỮ VIẾT TAY / BẢNG ĐÁP ÁN cho phần Chấm phiếu.
+ * Vercel Serverless Function (web Trợ lý giáo viên): ĐỌC CHỮ VIẾT TAY / BẢNG ĐÁP ÁN cho phần Chấm phiếu.
  * Chỉ giáo viên đã đăng nhập VÀ đã được quản trị viên duyệt (bảng teachers.approved) mới gọi được.
  * Nhận 1 ảnh phiếu (JPEG base64), gọi AI đọc chữ viết tay, trả JSON thô.
  * Việc chuẩn hoá + chấm điểm làm ở trình duyệt (src/utils/omr.ts) để giáo viên rà lại.

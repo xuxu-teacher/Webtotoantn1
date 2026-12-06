@@ -4,6 +4,8 @@
  *                 đối chiếu văn bản SGK Kết nối tri thức của đúng bài học.
  *  - integrate  : nội dung tích hợp Năng lực số (CV 3456) – An toàn mạng (CV 6206) – AI để CHÈN vào giáo án gốc.
  *  - inclusive  : nội dung điều chỉnh cho học sinh khuyết tật (giáo dục hòa nhập).
+ *  - ocr        : đọc (Vision) ảnh / trang PDF chụp SGK do giáo viên tải lên → văn bản để đối chiếu
+ *                 (môn khác Toán, hoặc sách chưa có trong thư mục sgk/).
  * AI chỉ viết phần thêm / chỉ ra lỗi — KHÔNG viết lại giáo án. Việc sửa / chèn vào file Word làm ở trình duyệt.
  * Chỉ giáo viên đã đăng nhập mới gọi được (kiểm tra mã phiên Supabase).
  */
@@ -33,7 +35,15 @@ const DIS: Record<string, string> = {
 }
 
 interface Body {
-  task: 'review' | 'integrate' | 'inclusive'
+  task: 'review' | 'integrate' | 'inclusive' | 'ocr'
+  /** môn học (mặc định Toán) */
+  subject?: string
+  /** tiết theo phân phối chương trình, VD "Tiết 23, 24" */
+  ppct?: string
+  /** thành phần tích hợp được chọn */
+  include?: { nls?: boolean; ai?: boolean; atm?: boolean }
+  /** ảnh trang SGK (task ocr): base64 không kèm tiền tố data: */
+  images?: { mime: string; data: string }[]
   grade?: string
   lesson?: string
   /** văn bản SGK (OCR) của bài học — máy chủ tự đọc từ thư mục sgk/ (không công khai) theo sgkFile */
@@ -50,19 +60,26 @@ interface Body {
   mode?: 'column' | 'end'
 }
 
+const subjectOf = (b: Body) => (b.subject || 'Toán').trim() || 'Toán'
+const isMath = (b: Body) => /^to[aá]n$/i.test(subjectOf(b))
+
 function reviewPrompt(b: Body): string {
-  return `Bạn là tổ trưởng chuyên môn Toán THPT, rà soát Kế hoạch bài dạy (KHBD) theo Công văn 5512, sách Kết nối tri thức với cuộc sống.
-Bài: ${b.lesson || '(chưa rõ)'} — Lớp ${b.grade || '?'}${b.part ? ` — ${b.part}` : ''}.
+  const mon = subjectOf(b)
+  const g4 = isMath(b)
+    ? '4 Kiến thức Toán học: tính lại mọi ví dụ, bài tập, đáp án; ký hiệu sai (VN dùng dấu phẩy thập phân, dấu chấm phẩy ngăn cách toạ độ), biến số không nhất quán, đề bị cắt cụt, thiếu đáp án; thuật ngữ không đúng SGK.'
+    : `4 Kiến thức – thuật ngữ môn ${mon}: kiến thức sai hoặc lệch so với SGK, thuật ngữ / tên riêng / niên đại / số liệu / đơn vị / công thức không đúng SGK, ví dụ – câu hỏi – đáp án sai, nội dung bị cắt cụt.`
+  return `Bạn là tổ trưởng chuyên môn môn ${mon} cấp THPT, rà soát Kế hoạch bài dạy (KHBD) theo Công văn 5512, đối chiếu sách giáo khoa của đúng bài học.
+Bài: ${b.lesson || '(chưa rõ)'} — Lớp ${b.grade || '?'}${b.part ? ` — ${b.part}` : ''}.${b.ppct ? `\nTheo phân phối chương trình (PPCT) của nhà trường, bài này dạy: ${b.ppct}.` : ''}
 
 NHIỆM VỤ: CHỈ RA LỖI, KHÔNG viết lại giáo án. Kiểm tra theo 5 nhóm:
-1 Tên bài – chương – mục tiêu: tên bài/chương sai so với SGK; mô tả năng lực, lời dẫn, "Hướng dẫn về nhà" chép nhầm từ bài khác (râu ông nọ cắm cằm bà kia); bài chuẩn bị tiếp theo sai.
-2 Số hiệu bài tập, số trang, số liệu SGK: số hiệu bài tập / số trang không khớp SGK hoặc không thống nhất trong giáo án; bảng số liệu chép sai đề SGK; lời giải dán nhầm của bài khác.
+1 Tên bài – chương – mục tiêu – cấu trúc: tên bài/chương sai so với SGK; mục tiêu, yêu cầu cần đạt lệch nội dung bài; mô tả năng lực, lời dẫn, "Hướng dẫn về nhà" chép nhầm từ bài khác (râu ông nọ cắm cằm bà kia); bài chuẩn bị tiếp theo sai; cấu trúc KHBD sai Công văn 5512 (đánh số mục I, II, III / các hoạt động sai thứ tự, tiêu đề a) Mục tiêu b) Nội dung c) Sản phẩm d) Tổ chức thực hiện sai tên).
+2 Số hiệu bài tập, số trang, số liệu SGK${b.ppct ? ', PPCT' : ''}: số hiệu bài tập / ví dụ / hoạt động / số trang không khớp SGK hoặc không thống nhất trong giáo án; bảng số liệu chép sai SGK; lời giải dán nhầm của bài khác${b.ppct ? `; số tiết, tiết thứ ghi trong giáo án khác PPCT (${b.ppct})` : ''}.
 3 Mã năng lực số: mã sai định dạng, sai bậc (THPT là NC1), lệch giữa mục I và các hoạt động.
-4 Toán học: tính lại mọi ví dụ, bài tập, đáp án; ký hiệu sai (VN dùng dấu phẩy thập phân, dấu chấm phẩy ngăn cách toạ độ), biến số không nhất quán, đề bị cắt cụt, thiếu đáp án.
+${g4}
 5 Chính tả – đánh máy – văn phong: sai dấu, dính chữ, lặp từ.
 Công thức trong giáo án hiển thị dạng ⟦…⟧ (có thể chỉ là ⟦công thức⟧ nếu là MathType) — chỉ nêu lỗi công thức khi chắc chắn.
 
-VĂN BẢN SGK CỦA BÀI (OCR, có thể lỗi ký tự — dùng để đối chiếu tên bài, số hiệu bài tập, số trang, số liệu; đừng bắt lỗi theo lỗi OCR):
+VĂN BẢN SGK CỦA BÀI (OCR / trích từ ảnh trang sách, có thể lỗi ký tự — dùng để đối chiếu tên bài, kiến thức, thuật ngữ, số hiệu bài tập, số trang, số liệu; đừng bắt lỗi theo lỗi OCR):
 """${(b.sgk || '(không có)').slice(0, 30000)}"""
 
 GIÁO ÁN (mỗi đoạn có mã [Pn]; [Pn|bảng] là đoạn trong bảng):
@@ -75,25 +92,42 @@ Quy tắc:
 - "p" là số của đoạn chứa lỗi. "sai" phải CHÉP NGUYÊN VĂN, đúng từng ký tự, một đoạn NGẮN (≤ 80 ký tự) nằm trong chữ thường của đoạn đó (không nằm trong ⟦…⟧).
 - "sua" là chuỗi thay thế cho đúng phần "sai" (giữ nguyên các chữ đúng xung quanh nếu có trong "sai").
 - "tuDong": true nếu chỉ cần thay "sai" bằng "sua" là xong; false nếu lỗi nằm trong công thức, cần viết lại cả đoạn, hoặc cần giáo viên tự quyết (khi đó "sua" là gợi ý sửa).
-- Không báo lỗi về việc thiếu nội dung NLS/ATM/AI hay thiếu cột học sinh khuyết tật (đã có bước riêng). Không báo lỗi văn phong theo sở thích. Không bịa lỗi; không có lỗi thì "errors": [].`
+- Không báo lỗi về việc thiếu nội dung NLS/ATM/AI hay thiếu cột học sinh khuyết tật (đã có bước riêng). Không báo lỗi văn phong theo sở thích. Không bịa lỗi; không có lỗi thì "errors": [].
+- Không có văn bản SGK thì chỉ rà soát theo kiến thức chuẩn của môn và tính thống nhất trong giáo án; không đoán số trang.`
 }
 
 function integratePrompt(b: Body): string {
+  const mon = subjectOf(b)
+  const inc = { nls: b.include?.nls !== false, ai: b.include?.ai !== false, atm: b.include?.atm !== false }
+  const parts = [inc.nls && 'Năng lực số', inc.ai && 'Trí tuệ nhân tạo (AI)', inc.atm && 'An toàn thông tin – an toàn mạng'].filter(Boolean).join(' – ')
+  const tag = [inc.nls && 'NLS', inc.atm && 'ATM', inc.ai && 'AI'].filter(Boolean).join(' – ')
+  const tools = isMath(b)
+    ? 'công cụ cụ thể (GeoGebra, Quizizz, Google Forms – tắt thu thập email, máy tính cầm tay, bảng tính…)'
+    : `công cụ số cụ thể, phù hợp môn ${mon} (phần mềm mô phỏng / thí nghiệm ảo, bản đồ số, kho học liệu, từ điển trực tuyến, Quizizz, Google Forms – tắt thu thập email, Padlet…)`
+  const rule = [
+    inc.nls
+      ? `4–5 mã NLS trọng tâm, có 5.2.NC1b, 2.1.NC1a và 1 mã miền 4${inc.ai ? ', phải có 1 mã miền 6 (6.3.NC1a hoặc 6.2.NC1a)' : ', KHÔNG dùng mã miền 6 (không tích hợp AI)'}.`
+      : inc.ai
+        ? '2–3 mã thuộc miền 6 – Ứng dụng AI (6.1.NC1…, 6.2.NC1a, 6.3.NC1a), có thể thêm 1 mã miền 4 về an toàn dữ liệu; không dùng mã miền 1, 2, 3, 5.'
+        : '"nls": [] (không tích hợp năng lực số, không tích hợp AI).',
+    inc.ai ? 'Có ít nhất 1 hoạt động HS kiểm chứng/phát hiện lỗi sai của nội dung do AI tạo.' : 'Không đưa hoạt động dùng AI.',
+    inc.atm ? '2–3 nhóm ATM phù hợp.' : '"atm": [] (không tích hợp an toàn mạng).',
+  ].join(' ')
   const tables = (b.tables || [])
     .map((t) => `--- BẢNG #${t.index} | ${t.heading || '(không rõ hoạt động)'}\nGV–HS: ${t.gvHs.slice(0, 1500)}\nSản phẩm: ${t.sanPham.slice(0, 900)}`)
     .join('\n')
   const acts = (b.activities || []).map((a) => `--- ${a.id} | ${a.head}\n${a.excerpt.slice(0, 900)}`).join('\n')
-  return `Bạn là giáo viên Toán THPT cốt cán, giúp TÍCH HỢP Năng lực số – An toàn mạng – AI vào giáo án CÓ SẴN của giáo viên.
-Bài: ${b.lesson || '(chưa rõ)'} — Lớp ${b.grade || '?'}. TUYỆT ĐỐI không viết lại nội dung giáo án; chỉ viết phần thêm, bám đúng hoạt động đang có, hành vi quan sát được, công cụ cụ thể (GeoGebra, Quizizz, Google Forms – tắt thu thập email, máy tính cầm tay…).
-${NLS}
+  return `Bạn là giáo viên môn ${mon} THPT cốt cán, giúp TÍCH HỢP ${parts} vào giáo án CÓ SẴN của giáo viên.
+Bài: ${b.lesson || '(chưa rõ)'} — Lớp ${b.grade || '?'}. TUYỆT ĐỐI không viết lại nội dung giáo án; chỉ viết phần thêm, bám đúng hoạt động đang có, hành vi quan sát được, ${tools}.
+${isMath(b) ? NLS : NLS.replace(/\nMã trọng tâm môn Toán[^\n]*/, '')}
 
 MỤC TIÊU HIỆN CÓ CỦA GIÁO ÁN (trích):
 """${(b.objectives || '').slice(0, 3000)}"""
 
-CÁC BẢNG TỔ CHỨC HOẠT ĐỘNG (sẽ thêm cột "NLS – ATM – AI"):
+CÁC BẢNG TỔ CHỨC HOẠT ĐỘNG (sẽ thêm cột "${tag}"):
 ${tables || '(không có)'}
 
-CÁC HOẠT ĐỘNG (sẽ chèn 1 dòng "* Tích hợp NLS – ATM – AI:" ngay sau "a) Mục tiêu"):
+CÁC HOẠT ĐỘNG (sẽ chèn 1 dòng "* Tích hợp ${tag}:" ngay sau "a) Mục tiêu"):
 ${acts || '(không có)'}
 
 TRẢ VỀ JSON đúng dạng:
@@ -104,7 +138,7 @@ TRẢ VỀ JSON đúng dạng:
  "tables":[{"index":0,"text":"5.2.NC1b: …\\n6.3.NC1a – ATM7: …"}],
  "activities":[{"id":"A1","line":"6.3.NC1a – ATM7: … ; 2.1.NC1a: …"}],
  "bangKiem":[{"ma":"5.2.NC1b","tieuChi":"hành vi / sản phẩm quan sát được"}]}
-Quy tắc: 4–5 mã NLS trọng tâm, phải có 1 mã miền 6 (6.3.NC1a hoặc 6.2.NC1a), 5.2.NC1b, 2.1.NC1a và 1 mã miền 4. Có ít nhất 1 hoạt động HS kiểm chứng/phát hiện lỗi sai của nội dung do AI tạo.
+Quy tắc: ${rule}
 Mọi mã dùng trong "tables", "activities" PHẢI nằm trong "nls"/"atm"; "bangKiem" liệt kê đúng các mã đó. Mỗi ô "tables" 2–3 dòng ngắn. Có mặt đủ mọi BẢNG # và mọi hoạt động A… đã cho. Không dùng markdown.`
 }
 
@@ -113,7 +147,7 @@ function inclusivePrompt(b: Body): string {
   const notes = b.accommodation?.notes?.trim() || ''
   const tables = (b.tables || []).map((t) => `--- BẢNG #${t.index} | ${t.heading}\nGV–HS: ${t.gvHs.slice(0, 1200)}\nSản phẩm: ${t.sanPham.slice(0, 600)}`).join('\n')
   const acts = (b.activities || []).map((a) => `--- ${a.id} | ${a.head}\n${a.excerpt.slice(0, 700)}`).join('\n')
-  return `Bạn là giáo viên Toán THPT có kinh nghiệm giáo dục hòa nhập. Lớp có học sinh ${types}${notes ? ` (ghi chú của giáo viên: ${notes})` : ''}.
+  return `Bạn là giáo viên môn ${subjectOf(b)} THPT có kinh nghiệm giáo dục hòa nhập. Lớp có học sinh ${types}${notes ? ` (ghi chú của giáo viên: ${notes})` : ''}.
 Bài: ${b.lesson || '(chưa rõ)'} — Lớp ${b.grade || '?'}. Viết ĐIỀU CHỈNH cho HS khuyết tật bám đúng từng hoạt động của giáo án (không viết lại giáo án, không chung chung):
 điều chỉnh mục tiêu/yêu cầu (giảm độ khó, chọn bài tập cốt lõi), cách giao nhiệm vụ, phương tiện hỗ trợ (phiếu chữ to, hình nổi, video phụ đề, bạn học hỗ trợ…), cách đánh giá.
 
@@ -128,6 +162,13 @@ TRẢ VỀ JSON đúng dạng:
  "hoatDong":[{"ten":"Hoạt động 1: …","dieuChinh":"nội dung / yêu cầu điều chỉnh","hoTro":"biện pháp, phương tiện hỗ trợ"}],
  "danhGia":["cách đánh giá điều chỉnh", "..."]}
 ${b.mode === 'column' ? 'Có mặt đủ mọi BẢNG #.' : '"tables": [] (không cần).'} "hoatDong" có đủ mọi hoạt động đã cho, theo thứ tự. Không dùng markdown.`
+}
+
+function ocrPrompt(b: Body): string {
+  return `Đây là ảnh chụp / scan các trang sách giáo khoa môn ${subjectOf(b)} lớp ${b.grade || '?'} (THPT, Việt Nam) của bài học giáo viên đang soạn giáo án.
+Hãy CHÉP LẠI NGUYÊN VĂN nội dung chữ trên từng ảnh theo đúng thứ tự đọc: tên chương, tên bài, mục, định nghĩa, định lí / kiến thức trọng tâm, ví dụ, hoạt động, luyện tập, bài tập (giữ đúng số hiệu), chú thích hình, số trang in trên sách.
+Công thức viết bằng LaTeX trong $…$. Bảng viết mỗi hàng một dòng, các ô ngăn bằng " | ". Bỏ qua hình trang trí; hình có nội dung thì mô tả ngắn trong [Hình: …]. Không thêm lời bình, không tóm tắt, không sửa lỗi của sách.
+TRẢ VỀ JSON: {"tenBai":"tên bài nếu thấy trên ảnh, không thấy thì để rỗng","pages":[{"trang":"số trang in trên sách, không thấy thì để rỗng","text":"toàn bộ chữ của ảnh"}]} — mỗi ảnh một phần tử, đúng thứ tự ảnh.`
 }
 
 async function verifyUser(req: VercelRequest): Promise<string | null> {
@@ -152,7 +193,9 @@ function parseJson(text: string): any {
   return JSON.parse(s.slice(a, z + 1))
 }
 
-async function callGemini(prompt: string, key: string, t0: number): Promise<any> {
+type Part = { text: string } | { inline_data: { mime_type: string; data: string } }
+
+async function callGemini(prompt: string, key: string, t0: number, extra: Part[] = []): Promise<any> {
   const models = [MODEL, FALLBACK].filter((m, i, arr) => arr.indexOf(m) === i)
   let lastErr = ''
   for (const model of models) {
@@ -168,7 +211,7 @@ async function callGemini(prompt: string, key: string, t0: number): Promise<any>
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           signal: ctrl.signal,
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            contents: [{ role: 'user', parts: [...extra, { text: prompt }] }],
             generationConfig: { temperature: 0.2, maxOutputTokens: 16384, responseMimeType: 'application/json' },
           }),
         })
@@ -216,10 +259,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       b.sgk = ''
     }
   }
-  const prompt = b?.task === 'review' ? reviewPrompt(b) : b?.task === 'integrate' ? integratePrompt(b) : b?.task === 'inclusive' ? inclusivePrompt(b) : ''
+  let extra: Part[] = []
+  if (b?.task === 'ocr') {
+    const imgs = (b.images || []).filter((x) => x && /^image\/(jpeg|png|webp)$/.test(x.mime) && typeof x.data === 'string' && x.data.length > 100)
+    if (!imgs.length) return void res.status(400).json({ error: 'Chưa có ảnh trang SGK hợp lệ.' })
+    if (imgs.length > 6) return void res.status(400).json({ error: 'Mỗi lần đọc tối đa 6 trang.' })
+    extra = imgs.map((x) => ({ inline_data: { mime_type: x.mime, data: x.data } }))
+  }
+  const prompt =
+    b?.task === 'review' ? reviewPrompt(b) : b?.task === 'integrate' ? integratePrompt(b) : b?.task === 'inclusive' ? inclusivePrompt(b) : b?.task === 'ocr' ? ocrPrompt(b) : ''
   if (!prompt) return void res.status(400).json({ error: 'Thiếu hoặc sai trường task.' })
   try {
-    const out = await callGemini(prompt, key, Date.now())
+    const out = await callGemini(prompt, key, Date.now(), extra)
     res.status(200).json(out)
   } catch (e: any) {
     res.status(502).json({ error: e?.message || String(e) })

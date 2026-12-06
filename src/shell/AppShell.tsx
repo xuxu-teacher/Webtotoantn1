@@ -39,7 +39,7 @@ function TopNav() {
           <Icon name="leaf" size={18} stroke={2} />
         </span>
         <span className="sh-brand-t">
-          Trợ lý Giáo viên Toán<small>THPT Số 1 Tư Nghĩa</small>
+          Trợ lý Giáo viên<small>THPT Số 1 Tư Nghĩa</small>
         </span>
       </Link>
       {teacher?.approved && (

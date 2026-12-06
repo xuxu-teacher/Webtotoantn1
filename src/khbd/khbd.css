@@ -440,6 +440,214 @@
 .kh-mode-pic i.hl {
   background: #f4c98a;
 }
+/* ---- Phần 1: quy trình khép kín ---- */
+.kh-field input[type='text'] {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ds-line-strong);
+  background: #fff;
+  font: inherit;
+  color: var(--ds-ink);
+  width: 100%;
+  box-sizing: border-box;
+}
+.kh-field input[type='text']:focus {
+  outline: none;
+  border-color: var(--ds-emerald-500);
+  box-shadow: 0 0 0 3px var(--ds-emerald-100);
+}
+.kh-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 700 15px var(--ds-font);
+  color: var(--ds-forest-800);
+  margin: 18px 0 8px;
+}
+.kh-count {
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--ds-mint-50);
+  color: var(--ds-emerald-700);
+  font-size: 12px;
+}
+.kh-count.warn {
+  background: #fdf0d8;
+  color: #92560b;
+}
+.kh-mode.off {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.kh-sgkbox {
+  margin-bottom: 6px;
+}
+.kh-thumbs {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 4px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.kh-thumbs li {
+  position: relative;
+  border: 1px solid var(--ds-line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+  aspect-ratio: 3 / 4;
+}
+.kh-thumbs img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  display: block;
+}
+.kh-thumb-n,
+.kh-thumb-t {
+  position: absolute;
+  top: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.kh-thumb-n {
+  left: 5px;
+  background: var(--ds-emerald-700);
+  color: #fff;
+}
+.kh-thumb-t {
+  right: 5px;
+  background: var(--ds-mint-50);
+  color: var(--ds-emerald-700);
+}
+.kh-thumb-ac {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.45));
+}
+.kh-thumb-ac button {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ds-ink);
+}
+.kh-thumb-ac button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.kh-steps {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+  display: grid;
+  gap: 8px;
+}
+.kh-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--ds-ink-3);
+}
+.kh-steps li.on,
+.kh-steps li.done {
+  color: var(--ds-ink);
+}
+.kh-steps small {
+  display: block;
+  color: var(--ds-ink-2);
+  margin-top: 2px;
+}
+.kh-step-dot {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  border: 2px solid var(--ds-line-strong);
+  background: #fff;
+}
+.kh-steps li.on .kh-step-dot {
+  border-color: var(--ds-emerald-500);
+  color: var(--ds-emerald-700);
+}
+.kh-steps li.done .kh-step-dot {
+  border-color: var(--ds-emerald-700);
+  background: var(--ds-emerald-700);
+  color: #fff;
+}
+.kh-sum {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 6px 0 4px;
+}
+.kh-sum > div {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--ds-mint-50);
+  display: flex;
+  flex-direction: column;
+}
+.kh-sum > div.warn {
+  background: #fdf0d8;
+}
+.kh-sum b {
+  font: 800 24px var(--ds-font);
+  color: var(--ds-forest-800);
+}
+.kh-sum span {
+  font-size: 13px;
+  color: var(--ds-ink-2);
+}
+.kh-list {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.7;
+}
+.kh-codes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
+.kh-codes code {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--ds-mint-50);
+  color: var(--ds-emerald-700);
+  font-size: 12px;
+}
+.kh-grp-tag {
+  display: inline-block;
+  margin-bottom: 3px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--ds-bg);
+  border: 1px solid var(--ds-line);
+  font-size: 11px;
+  color: var(--ds-ink-2);
+}
+@media (max-width: 520px) {
+  .kh-sum {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 640px) {
   .kh {
     padding: 18px 14px 60px;

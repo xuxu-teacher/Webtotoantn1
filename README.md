@@ -1,4 +1,6 @@
-# Soạn Kế Hoạch Bài Dạy — Năng lực số & AI
+# Trợ lý giáo viên — THPT Số 1 Tư Nghĩa
+
+(Soạn kế hoạch bài dạy — Năng lực số & AI, Thi thử, Chấm phiếu, Bảng giảng)
 
 Ứng dụng React + TypeScript: giáo viên đẩy file giáo án Word (.docx) gốc lên, chọn
 thông tin lớp (môn, khối, loại khuyết tật của HSKT nếu có), AI sẽ soạn lại thành một

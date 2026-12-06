@@ -1,5 +1,5 @@
 /**
- * Khu "Chấm phiếu" của web tổ Toán: /cham-phieu/...
+ * Khu "Chấm phiếu" của web Trợ lý giáo viên: /cham-phieu/...
  * Chỉ giáo viên đã đăng nhập VÀ đã được quản trị viên duyệt mới dùng được.
  */
 import { Link, Navigate, Route, Routes } from 'react-router-dom'

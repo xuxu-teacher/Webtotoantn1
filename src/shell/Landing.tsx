@@ -81,6 +81,10 @@ export default function Landing() {
       <Doodles />
       <header className="lx-top">
         <XuLogo size={80} />
+        <span className="lx-brand">
+          Trợ lý giáo viên
+          <small>THPT Số 1 Tư Nghĩa</small>
+        </span>
       </header>
 
       <main className="lx-wrap">

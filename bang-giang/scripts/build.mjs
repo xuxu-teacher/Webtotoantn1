@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import http from 'node:http';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-// --out <thư mục>: ghi bản build vào chỗ khác (web tổ Toán dùng --out ../dist/bang-giang)
+// --out <thư mục>: ghi bản build vào chỗ khác (web Trợ lý giáo viên dùng --out ../dist/bang-giang)
 const outIdx = process.argv.indexOf('--out');
 const dist = outIdx > 0 && process.argv[outIdx + 1] ? join(root, process.argv[outIdx + 1]) : join(root, 'dist');
 const require = createRequire(join(root, 'package.json'));

@@ -2,7 +2,7 @@
   "name": "noterenderer",
   "version": "0.7.0",
   "private": true,
-  "description": "NoteRenderer - sổ tay viết tay cho giáo viên Toán, chạy offline trên mọi thiết bị (PWA)",
+  "description": "NoteRenderer - sổ tay viết tay cho giáo viên, chạy offline trên mọi thiết bị (PWA)",
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",

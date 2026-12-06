@@ -337,8 +337,11 @@ export default function ExamEditor() {
             >
               {importing ? 'Đang đọc file Word…' : '⬆ Nhập đề từ Word (.docx)'}
             </button>
+            <a className="b g" href="/mau/De-mau-thi-thu.docx" download="De-mau-thi-thu.docx" style={{ textAlign: 'center' }}>
+              ⬇ Tải file Word mẫu chuẩn (.docx)
+            </a>
             <span className="muted">
-              Mẫu: "PHẦN I/II/III", "Câu 1.", phương án A. B. C. D. / a) b) c) d); đáp án gạch chân hoặc dòng "Đáp án: …", lời giải sau "Lời giải".
+              Soạn đề theo file mẫu để web nhận đúng 100%: "PHẦN I/II/III", "Câu 1.", phương án A. B. C. D. / a) b) c) d); đáp án "Chọn B" hoặc gạch chân, dòng "Đáp án: …", lời giải sau dòng "Lời giải", công thức $…$ hoặc MathType.
             </span>
           </div>
         </aside>

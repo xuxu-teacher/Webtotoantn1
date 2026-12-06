@@ -117,7 +117,10 @@ export default function ExamList() {
           {PART_ORDER.filter((p) => preset.parts[p])
             .map((p) => `${PART_NAMES[p]} ${preset.parts[p]!.n} câu × ${String(preset.parts[p]!.pts).replace('.', ',')}đ`)
             .join(' · ')}{' '}
-          · {preset.duration} phút. Sửa được sau khi tạo, hoặc nhập thẳng từ file Word.
+          · {preset.duration} phút. Sửa được sau khi tạo, hoặc nhập thẳng từ file Word.{' '}
+          <a href="/mau/De-mau-thi-thu.docx" download="De-mau-thi-thu.docx">
+            ⬇ Tải file Word mẫu chuẩn (.docx)
+          </a>
         </p>
       </div>
 

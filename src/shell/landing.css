@@ -26,9 +26,25 @@
   max-width: 1180px;
   margin: 0 auto;
   padding: 20px 28px 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 .lx-top svg {
   display: block;
+}
+.lx-brand {
+  display: flex;
+  flex-direction: column;
+  font-weight: 800;
+  font-size: 24px;
+  line-height: 1.15;
+  color: var(--lx-ink);
+}
+.lx-brand small {
+  font-weight: 600;
+  font-size: 14px;
+  opacity: 0.7;
 }
 .lx-wrap {
   position: relative;
