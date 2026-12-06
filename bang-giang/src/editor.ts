@@ -1854,6 +1854,7 @@ export function penCursor(kind: string, color: string): string {
     case 'highlighter': tip = '<path d="M9 23l4 4-3 3-6-2-1-2z" fill="' + c + '" stroke="%23222" stroke-width="1.2" stroke-linejoin="round"/>'; break;
     case 'felt': tip = '<path d="M9 23l4 4-6 4-4-4z" fill="' + c + '" stroke="%23222" stroke-width="1.1"/>'; break;
     case 'pencil': tip = '<path d="M9 23l4 4-11 3z" fill="%23f1d3a2" stroke="%23222" stroke-width="1.1" stroke-linejoin="round"/><path d="M2 30l3.6-1-2.6-2.6z" fill="' + c + '"/>'; break;
+    case 'fine': tip = '<path d="M9 23l4 4-6 2z" fill="%23d8dde6" stroke="%23222" stroke-width="1.1" stroke-linejoin="round"/><path d="M7 29L2 30.2" stroke="' + c + '" stroke-width="1.6" stroke-linecap="round"/>'; break;
     case 'brush': tip = '<path d="M9 23l4 4-8 3.5-3-1z" fill="' + c + '" stroke="%23222" stroke-width="1.1" stroke-linejoin="round"/>'; break;
     case 'dashed': tip = '<path d="M9 23l4 4-11 3z" fill="' + c + '" stroke="%23222" stroke-width="1.1" stroke-linejoin="round"/><path d="M25 7l4 4" stroke="' + c + '" stroke-width="3"/>'; break;
     default: tip = '<path d="M9 23l4 4-11 3z" fill="' + c + '" stroke="%23222" stroke-width="1.1" stroke-linejoin="round"/>';

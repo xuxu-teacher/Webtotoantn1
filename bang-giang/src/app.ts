@@ -657,7 +657,7 @@ export class App {
     const isPt = ['pt', 'ptOn', 'mid', 'inter', 'foot', 'refl', 'trans', 'rot', 'para4', 'center'].includes(o.def.k);
     const isSeg = o.def.k === 'seg' || o.def.k === 'vec';
     const sw = h('div', { class: 'swatches small' });
-    for (const c of ['#1b1b1f', '#1f4fd6', '#d62828', '#138a3c', '#7b2fbf']) sw.append(h('button', { class: 'swatch' + ((o.color ?? '#1b1b1f') === c ? ' on' : ''), type: 'button', style: `--c:${c}`, title: t('color'), onclick: () => g.setProp({ color: c }) }));
+    for (const c of ['#1b1b1f', '#1f4fd6', '#d62828', '#138a3c', '#7b2fbf', '#ffffff']) sw.append(h('button', { class: 'swatch' + ((o.color ?? '#1b1b1f') === c ? ' on' : ''), type: 'button', style: `--c:${c}`, title: t('color'), onclick: () => g.setProp({ color: c }) }));
     const tg = (label: string, on: boolean, patch: object) => h('button', { class: 'seg-b' + (on ? ' on' : ''), type: 'button', onclick: () => g.setProp(patch) }, label);
     const vi = getLang() === 'vi';
     P.append(sw);
@@ -985,7 +985,7 @@ export class App {
         toast(`Độ dày: ${String(next).replace('.', ',')}`, 800);
         return;
       }
-      if (/^[1-5]$/.test(k) && INK_TOOLS.includes(this.tools.tool)) {
+      if (/^[1-6]$/.test(k) && INK_TOOLS.includes(this.tools.tool) && +k <= (this.tools.colors[this.tools.tool as 'pen']?.length ?? 0)) {
         const key = this.tools.tool as 'pen';
         this.tools.colorIdx[key] = +k - 1; void saveTools(this.tools); this.renderOptbar(); this.renderToolbar();
       }
@@ -1056,7 +1056,7 @@ function shortcutsHtml(): string {
   const rows: [string, string][] = [
     ['P / H / D / N / L', 'Bút mực / Dạ quang / Nét đứt / Nháp / Laser'],
     ['E / S / T / K / G', 'Tẩy / Chọn vùng / Gõ chữ / Chèn khoảng trống / Hình học'],
-    ['1 – 5', 'Chọn màu bút'],
+    ['1 – 6', 'Chọn màu bút (6 = trắng)'],
     ['[ / ]', 'Giảm / tăng độ dày nét'],
     ['I', 'Chèn ảnh'],
     ['Ctrl+Z / Ctrl+Y', 'Hoàn tác / Làm lại'],

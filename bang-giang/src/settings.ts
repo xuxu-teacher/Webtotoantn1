@@ -4,7 +4,8 @@ import { PEN_SIZES, HIGHLIGHTER_SIZES } from './stroke';
 import type { Lang } from './i18n';
 import { db } from './db';
 
-export const PRESET_COLORS = ['#1b1b1f', '#1f4fd6', '#d62828', '#138a3c', '#7b2fbf'];
+/** màu cuối là TRẮNG — viết trên nền bảng xanh / nền tối */
+export const PRESET_COLORS = ['#1b1b1f', '#1f4fd6', '#d62828', '#138a3c', '#7b2fbf', '#ffffff'];
 export const HIGHLIGHT_COLORS = ['#ffe14d', '#7dea6b', '#5ec8ff', '#ff8fd0', '#ffae4d'];
 
 export interface Settings {
@@ -44,7 +45,7 @@ export const DEFAULT_SETTINGS: Settings = { lang: 'vi', input: 'auto', holdShape
 
 export const DEFAULT_TOOLS: ToolState = {
   tool: 'pen',
-  colors: { pen: [...PRESET_COLORS], highlighter: [...HIGHLIGHT_COLORS], dashed: [...PRESET_COLORS], draft: ['#d62828', '#1f4fd6', '#138a3c', '#1b1b1f', '#e07b00'] },
+  colors: { pen: [...PRESET_COLORS], highlighter: [...HIGHLIGHT_COLORS], dashed: [...PRESET_COLORS], draft: ['#d62828', '#1f4fd6', '#138a3c', '#1b1b1f', '#e07b00', '#ffffff'] },
   colorIdx: { pen: 0, highlighter: 0, dashed: 1, draft: 0 },
   sizeIdx: { pen: 1, highlighter: 1, dashed: 1, draft: 1, eraser: 1 },
   width: { pen: 2.5, highlighter: 15, dashed: 2.5, draft: 2.5 },
@@ -62,6 +63,12 @@ export async function loadSettings(): Promise<{ settings: Settings; tools: ToolS
   const tools: ToolState = { ...DEFAULT_TOOLS, ...(tl ?? {}) };
   // đảm bảo đủ trường khi nâng cấp phiên bản
   tools.colors = { ...DEFAULT_TOOLS.colors, ...(tl?.colors ?? {}) };
+  // nâng cấp: bộ màu đã lưu từ bản cũ (5 màu) được thêm màu trắng
+  for (const k of ['pen', 'dashed', 'draft'] as const) {
+    const arr = [...(tools.colors[k] ?? [])];
+    if (arr.length < 6 && !arr.some((c) => c.toLowerCase() === '#ffffff')) arr.push('#ffffff');
+    tools.colors[k] = arr;
+  }
   tools.colorIdx = { ...DEFAULT_TOOLS.colorIdx, ...(tl?.colorIdx ?? {}) };
   tools.sizeIdx = { ...DEFAULT_TOOLS.sizeIdx, ...(tl?.sizeIdx ?? {}) };
   // nâng cấp: độ dày theo nấc cũ → độ dày liên tục

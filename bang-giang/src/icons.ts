@@ -47,6 +47,7 @@ export const ICONS = {
   calc: s('<rect x="5" y="2.5" width="14" height="19" rx="2"/><rect x="7.5" y="5" width="9" height="4" rx=".6"/><path d="M8.5 13h.01M12 13h.01M15.5 13h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01M8.5 19.5h7" stroke-width="2.2"/>'),
   user: s('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>'),
   nib_ball: s('<path d="M7 3h10v5l-3 9h-4L7 8z"/><path d="M10 17l2 4 2-4"/><circle cx="12" cy="20.5" r=".6" fill="currentColor"/>'),
+  nib_fine: s('<path d="M7 3h10v5l-3 7h-4L7 8z"/><path d="M11 15h2v3l-1 3.5-1-3.5z"/>'),
   nib_pencil: s('<path d="M7 3h10v5l-3 9h-4L7 8z"/><path d="M10 17l2 4 2-4"/><path d="M8 8l1.3 1.6L10.7 8l1.3 1.6L13.3 8l1.4 1.6L16 8"/>'),
   nib_fountain: s('<path d="M7 3h10v4l-2 6-3 8-3-8-2-6z"/><path d="M12 13v8"/><circle cx="12" cy="11" r="1.3"/>'),
   nib_felt: s('<path d="M7 3h10v6l-1.5 7h-7L7 9z"/><path d="M9 16c0 3 1.2 5 3 5s3-2 3-5"/>'),

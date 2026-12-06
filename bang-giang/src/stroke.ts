@@ -14,7 +14,7 @@ export const HIGHLIGHTER_SIZES = [9, 15, 24];
 /** Giới hạn độ dày (đơn vị trang) cho thanh trượt */
 export const WIDTH_RANGE = { pen: [0.4, 14], highlighter: [4, 40], dashed: [0.6, 8], draft: [0.6, 10] } as const;
 export const NIBS: { id: NibKind; name: string }[] = [
-  { id: 'ball', name: 'Bút bi' }, { id: 'pencil', name: 'Bút chì' }, { id: 'fountain', name: 'Bút máy' }, { id: 'brush', name: 'Bút lông (nét thanh nét đậm)' }, { id: 'felt', name: 'Bút dạ' },
+  { id: 'ball', name: 'Bút bi' }, { id: 'fine', name: 'Bút kim (nét thanh mảnh)' }, { id: 'pencil', name: 'Bút chì' }, { id: 'fountain', name: 'Bút máy' }, { id: 'brush', name: 'Bút lông (nét thanh nét đậm)' }, { id: 'felt', name: 'Bút dạ' },
 ];
 export const HIGHLIGHT_ALPHA = 0.33;
 
@@ -107,6 +107,8 @@ function nibRadius(nib: NibKind | undefined, size: number, p: number): number {
   const q = Math.min(1, Math.max(0.02, p));
   switch (nib) {
     case 'ball': return (size * (0.82 + 0.18 * q)) / 2;
+    // bút kim: nét chỉ bằng ~45% độ dày đã chọn, gần như đều, sắc gọn
+    case 'fine': return (size * (0.4 + 0.08 * q)) / 2;
     case 'pencil': return (size * (0.7 + 0.3 * q)) / 2;
     default: return radiusAt(size, p);
   }
@@ -122,7 +124,7 @@ function inkPath(s: Stroke): Path2D {
   const strong = !s.nib || s.nib === 'fountain';
   const taper = (i: number) => {
     const k = Math.min(i, n - 1 - i);
-    return k >= 3 ? 1 : strong ? 0.55 + 0.15 * k : 0.85 + 0.05 * k;
+    return k >= 3 ? 1 : strong ? 0.55 + 0.15 * k : s.nib === 'fine' ? 0.7 + 0.1 * k : 0.85 + 0.05 * k;
   };
   const r = smoothRadii(pts.map((p) => nibRadius(s.nib, s.size, p[2]))).map((v, i) => v * (n > 8 ? taper(i) : 1));
   for (let i = 0; i < n; i++) {

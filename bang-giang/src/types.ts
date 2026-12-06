@@ -26,7 +26,7 @@ export interface PageBackground {
 
 export type InkTool = 'pen' | 'highlighter' | 'dashed';
 /** Ngòi bút: bút bi, bút chì, bút máy, bút lông (calligraphy), bút dạ */
-export type NibKind = 'ball' | 'pencil' | 'fountain' | 'brush' | 'felt';
+export type NibKind = 'ball' | 'fine' | 'pencil' | 'fountain' | 'brush' | 'felt';
 
 export interface Stroke {
   type: 'stroke';
