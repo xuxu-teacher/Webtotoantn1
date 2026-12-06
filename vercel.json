@@ -47,6 +47,17 @@
   ],
   "redirects": [
     {
+      "source": "/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "webtotoantn1.vercel.app"
+        }
+      ],
+      "destination": "https://xuxu-website.vercel.app/:path*",
+      "permanent": true
+    },
+    {
       "source": "/bang-giang",
       "destination": "/bang-giang/",
       "permanent": false
