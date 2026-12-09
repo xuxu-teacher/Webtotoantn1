@@ -956,26 +956,67 @@ function locateGridMulti(g: Gray, t: SheetTemplate): { H: number[]; quality: num
   throw firstErr || new OmrError('Không định vị được phiếu.')
 }
 
-/** Đọc dãy bit: ô vuông nhỏ đặc = 1, rỗng = 0 (so độ sáng lòng ô với nền quanh) */
+/** Mã 16 bit hợp lệ: khác 0 và bit 15 = chẵn lẻ của 15 bit đầu */
+function codeParityOk(v: number, nbits: number): boolean {
+  if (!v || nbits !== 16) return !!v
+  let p = 0
+  for (let k = 0; k < 15; k++) p ^= (v >> k) & 1
+  return p === (v >> 15)
+}
+
+/**
+ * Đọc dãy bit: ô vuông nhỏ đặc = 1, rỗng = 0 (so độ sáng lòng ô với nền quanh).
+ * Dãy mã nằm ở mép trên, giữa 2 mốc góc — ảnh chụp điện thoại (giấy hơi cong / ống kính méo) có thể làm dãy mã
+ * lệch 1–3 mm so với đường nối 2 mốc. Đọc đúng vị trí trước; nếu mã không hợp lệ thì dò dãy mã trong phạm vi ±3,5 mm
+ * (cho phép lệch khác nhau ở 2 đầu dãy) và lấy vị trí rõ nét nhất cho mã hợp lệ.
+ */
 function readCode(g: Gray, H: number[], bits: Pt[], size: number): number {
-  let v = 0
   const lum = (x: number, y: number) => {
     const p = applyH(H, { x, y })
     return sampleGray(g, p.x, p.y)
   }
-  bits.forEach((b, i) => {
+  const sample = (b: Pt, ox: number, oy: number): { inside: number; out: number } => {
     let inside = 0,
       n = 0
     for (let dy = -size * 0.22; dy <= size * 0.22 + 1e-9; dy += size * 0.11)
       for (let dx = -size * 0.22; dx <= size * 0.22 + 1e-9; dx += size * 0.11) {
-        inside += lum(b.x + dx, b.y + dy)
+        inside += lum(b.x + ox + dx, b.y + oy + dy)
         n++
       }
     inside /= n
-    const out = (lum(b.x, b.y - size * 1.1) + lum(b.x, b.y + size * 1.1)) / 2
-    if (inside < out * 0.6) v |= 1 << i
-  })
-  return v
+    const out = (lum(b.x + ox, b.y + oy - size * 1.1) + lum(b.x + ox, b.y + oy + size * 1.1)) / 2
+    return { inside, out }
+  }
+  const valueAt = (offs: { inside: number; out: number }[]) => offs.reduce((v, s, i) => (s.inside < s.out * 0.6 ? v | (1 << i) : v), 0)
+
+  const v0 = valueAt(bits.map((b) => sample(b, 0, 0)))
+  if (codeParityOk(v0, bits.length)) return v0
+
+  // Dò lệch: bảng độ sáng mỗi ô theo (dx, dy), rồi thử mọi cặp lệch đầu dãy / cuối dãy (nội suy tuyến tính)
+  const STEP = 0.25,
+    RANGE = 3.5
+  const DYS: number[] = []
+  for (let d = -RANGE; d <= RANGE + 1e-9; d += STEP) DYS.push(+d.toFixed(2))
+  const DXS = [-1, -0.5, 0, 0.5, 1]
+  const tab = bits.map((b) => DXS.map((ox) => DYS.map((oy) => sample(b, ox, oy))))
+  const last = Math.max(1, bits.length - 1)
+  let best: { v: number; score: number } | null = null
+  for (let xi = 0; xi < DXS.length; xi++)
+    for (let a = 0; a < DYS.length; a++)
+      for (let z = 0; z < DYS.length; z++) {
+        let score = 0,
+          v = 0
+        for (let i = 0; i < bits.length; i++) {
+          const yi = Math.round(a + ((z - a) * i) / last)
+          const s = tab[i][xi][yi]
+          if (s.inside < s.out * 0.6) v |= 1 << i
+          score += Math.max(0, s.out - s.inside) / Math.max(1, s.out)
+        }
+        // ưu tiên vị trí gần chỗ dự kiến khi độ rõ ngang nhau
+        score -= 0.01 * (Math.abs(DYS[a]) + Math.abs(DYS[z]) + Math.abs(DXS[xi]))
+        if (codeParityOk(v, bits.length) && (!best || score > best.score)) best = { v, score }
+      }
+  return best ? best.v : v0
 }
 
 /** Có ô vuông đen tại toạ độ mẫu m? (lòng đậm, xung quanh sáng; cho phép lệch nửa cạnh) */
