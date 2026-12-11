@@ -28,7 +28,19 @@ Project Settings → Environment Variables, thêm:
 1. Cô đăng ký tài khoản bằng email quản trị → dùng được ngay.
 2. Giáo viên trong tổ vào `/cham-phieu` → **Đăng ký** → báo cô. Cô vào **🔑 Duyệt giáo viên** → **Duyệt**.
 3. (Phiếu lớp) **👥 Lớp & học sinh** → thêm lớp, dán danh sách học sinh đúng thứ tự STT.
-4. **📷 Chấm phiếu** → tạo đợt chấm (phiếu trường 40–6–8 cắt phách, hoặc phiếu lớp do web in) → nhập đáp án → chấm → kết quả, xuất Excel, ghép phách.
+4. **📷 Chấm phiếu** → tạo đợt chấm (phiếu trường 40–6–8 cắt phách, phiếu lớp do web in, hoặc phiếu Tiếng Anh) → nhập đáp án → chấm → kết quả, xuất Excel, ghép phách.
+
+## Phiếu Tiếng Anh (35 Trắc nghiệm + 12 Tự luận)
+- Phiếu do web tạo, 1 trang A4 (tải PDF / Word / in ngay khi tạo đợt): Họ tên, Lớp, Mã phách (viết); Số báo danh 6 cột + Mã đề 3 chữ số (ghi và tô);
+  **Phần A** câu 1–35 tô A/B/C/D (0,2đ/câu = 7đ); **Phần B** câu 36–39 Word form (ô điền từ), câu 40–47 Sentence transformation (2 dòng kẻ), 0,25đ/câu = 3đ.
+- Đáp án Phần B nhập dạng chữ; câu có nhiều cách viết đúng thì ngăn bằng dấu `|` (VD `happiness | happyness`).
+- **Chấm tay** (mặc định): cô **đánh dấu ✓** (dấu ✗ hoặc tô kín cũng được) vào ô **Đ** (đúng, 0,25đ) hoặc ô **S** (sai) ở cột "GV chấm" bên phải Phần B, bút đỏ hay bút đen → máy đo lượng mực trong ô, tự cộng với Phần A.
+  Mỗi câu chỉ đánh dấu MỘT ô; lỡ đánh nhầm thì để nguyên và chấm lại trên màn hình (câu có dấu ở cả 2 ô sẽ tô vàng). Ô trống, không có chữ bên trong — nhãn Đ / S in ở đầu cột.
+  Câu nào chưa tô (hoặc chấm trên màn hình): mỗi phiếu có khung "Chấm Phần B" hiện **ảnh cắt từng câu** — bấm Đ / S. Còn câu chưa chấm thì chưa lưu được.
+- **Chấm máy (AI/OCR)**: AI đọc chữ viết câu 36–47, so đáp án (không phân biệt hoa/thường, dấu chấm cuối câu, dấu nháy, don't = do not…), đề xuất điểm;
+  câu chữ mờ / khó đọc / 2 lần đọc khác nhau tô vàng để cô duyệt. Ô Đ/S cô tô trên giấy hoặc bấm trên màn hình luôn được ưu tiên hơn điểm máy.
+- Đổi chế độ chấm bất cứ lúc nào ở trang đợt chấm ("Chấm Phần B") — các phiếu đã lưu được chấm lại ngay.
+- Mẫu "Phiếu 35 câu (chữ A B C D trong ô)" cũ đã gỡ: đợt chấm cũ dùng mẫu này vẫn xem / xuất Excel được, không quét thêm.
 
 ## Lưu ý về độ chính xác
 - Phần I, II đọc bằng xử lý ảnh (không dùng AI). Ô tô 2 lần, tô mờ, vết tẩy, hàng ô không khớp vị trí (ảnh mờ / giấy cong / bị che) → **tô vàng**, không tự đoán.

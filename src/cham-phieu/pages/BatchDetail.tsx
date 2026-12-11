@@ -58,6 +58,7 @@ import {
 import { downloadSheetDocx, downloadSheetPdf, isPrintable, openPrintSheets } from '../utils/printSheets'
 import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFields'
 import EssayGrader from '../components/EssayGrader'
+import EnglishGradingGuide from '../components/EnglishGradingGuide'
 import { P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
 import { renderGradedOverlay } from '../utils/overlay'
 import GradedImage from '../components/GradedImage'
@@ -743,6 +744,7 @@ export default function TeacherPaperGradingDetail() {
           Excel được, nhưng không quét thêm phiếu. Đề tiếng Anh mới: tạo đợt chấm với <b>Phiếu Tiếng Anh (35 Trắc nghiệm + 12 Tự luận)</b>.
         </div>
       )}
+      {eng && <EnglishGradingGuide open={!sheets.length} />}
       {incompleteKeys.length > 0 && (
         <div className="notice warn">
           Đáp án mã đề <b>{incompleteKeys.map((k) => k.ma_de).join(', ')}</b> chưa đủ theo cấu trúc hiện tại

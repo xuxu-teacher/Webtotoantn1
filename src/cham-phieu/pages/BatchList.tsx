@@ -5,6 +5,7 @@ import { useAuth } from '../auth'
 import { DEFAULT_CONFIG, ENGLISH_CONFIG, PaperConfig, SCHOOL_FORM_LIMITS, SheetKind, essayModeOf, isEnglish, isRetiredSheet, isSchoolForm } from '../utils/omr'
 import { P1_FRAME_STD, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
 import { downloadSheetDocx, downloadSheetPdf, isPrintable, openPrintSheets, sheetPreviewSvg } from '../utils/printSheets'
+import EnglishGradingGuide from '../components/EnglishGradingGuide'
 import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFields'
 import type { SheetHeader } from '../utils/schoolForm'
 
@@ -505,6 +506,8 @@ export default function TeacherPaperGrading() {
               </div>
             </div>
           )}
+
+          {eng && <EnglishGradingGuide />}
 
           {cfg.sheet === 'school' && (
             <>

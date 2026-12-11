@@ -1,777 +1,431 @@
-import JSZip from 'jszip'
-import { MCQOption, ParsedImage, QuestionPart, TrueFalseOption } from '../types'
+import mammoth from 'mammoth';
+import JSZip from 'jszip';
+import { XMLParser } from 'fast-xml-parser';
+import { parseOMathToNode } from './ommlAst';
+import { mathNodeToMathml } from './mathToMathml';
+import type { EquationEntry, ImageEntry, TableEntry, ParsedDocument } from '../types';
+
+type XNode = Record<string, any>;
+
+function tagOf(node: XNode): string | null {
+  for (const key of Object.keys(node)) {
+    if (key !== ':@') return key;
+  }
+  return null;
+}
+
+function childrenOf(node: XNode): XNode[] {
+  const tag = tagOf(node);
+  if (!tag) return [];
+  const val = node[tag];
+  return Array.isArray(val) ? val : [];
+}
+
+function attrOf(node: XNode, name: string): string | undefined {
+  const attrs = node[':@'];
+  if (!attrs) return undefined;
+  return attrs[`@_${name}`];
+}
+
+function findDeep(node: XNode, tag: string, results: XNode[] = []): XNode[] {
+  if (tagOf(node) === tag) results.push(node);
+  for (const child of childrenOf(node)) findDeep(child, tag, results);
+  return results;
+}
 
 /**
- * ĐỌC FILE WORD (.docx) THÀNH CÂU HỎI CÓ CẤU TRÚC
- * ================================================
- * Port lại từ bộ parser "taodeword" (v10) — đọc trực tiếp XML bên trong file
- * .docx (không qua mammoth.js) nên giữ được nhiều thông tin định dạng hơn:
- *
- *  - Tự tách 3 phần đề thi: PHẦN 1 (trắc nghiệm), PHẦN 2 (đúng/sai 4 ý),
- *    PHẦN 3 (trả lời ngắn) — theo các tiêu đề thường dùng trong đề thi VN.
- *  - Tự nhận đáp án đúng của câu trắc nghiệm qua chữ "Chọn A/B/C/D" trong lời
- *    giải, HOẶC qua việc GẠCH CHÂN đáp án đúng ngay trong Word.
- *  - Tự nhận các ý đúng của câu Đúng/Sai qua việc GẠCH CHÂN ý đó trong Word —
- *    giáo viên soạn đề trong Word như bình thường, chỉ cần bôi đen ý đúng và
- *    bấm Underline (Ctrl+U), không cần thao tác gì thêm trên web.
- *  - Tự nhận đáp án câu trả lời ngắn qua dòng "Đáp án: ...".
- *  - Giữ nguyên mọi hình ảnh (kể cả hình vẽ, biểu đồ) bằng cách nhúng base64.
- *  - Công thức toán gõ bằng LaTeX trực tiếp trong Word (đặt trong $...$ hoặc
- *    $$...$$) được giữ nguyên để MathJax render ở phía web.
- *
- * CÔNG THỨC MATHTYPE (đối tượng OLE):
- * Nếu công thức được chèn bằng công cụ MathType (không phải gõ LaTeX, không
- * phải Insert > Equation của Word), nó nằm trong file Word dưới dạng đối
- * tượng OLE nhị phân — trình duyệt không tự đọc được. Cách xử lý:
- *   1) Cấu hình biến môi trường VITE_MATHTYPE_SERVER_URL trỏ tới một máy chủ
- *      chuyển đổi OLE → LaTeX riêng (nếu bạn đã có sẵn từ dự án trước). Khi
- *      đó công thức MathType sẽ tự động được chuyển đúng và hiển thị chính
- *      xác.
- *   2) Nếu KHÔNG có máy chủ này, cách ổn định nhất là: trong Word, chuyển
- *      công thức MathType sang ảnh (MathType > Convert Equations > Image)
- *      rồi chèn lại — ảnh sẽ luôn được giữ nguyên 100% dù không có máy chủ.
+ * Nhiều bảng biến thiên trong giáo án Việt Nam vẽ mũi tên tăng/giảm bằng
+ * SHAPE NỔI (neo tự do — <wp:anchor>, hoặc fallback VML <v:shape>/<v:line>),
+ * định vị TUYỆT ĐỐI và tách rời khỏi luồng chữ, thay vì dùng ký tự trong ô.
+ * Khi đó, số liệu (ví dụ giá trị cực trị) thường được đặt ở một ĐOẠN VĂN
+ * RIÊNG bên trong ô (để căn giữa dưới mũi tên), tách biệt với đoạn chứa các
+ * giá trị biên "-∞"/"+∞" — việc "làm phẳng" nhiều đoạn văn trong ô thành một
+ * dòng bảng Markdown (bắt buộc vì mỗi dòng bảng chỉ được nằm trên MỘT dòng)
+ * sẽ ghép chúng theo ĐÚNG THỨ TỰ XUẤT HIỆN TRONG XML — không nhất thiết đúng
+ * thứ tự đọc theo hình học (ví dụ giá trị cực trị đứng GIỮA về mặt hình học
+ * lại bị đẩy lên ĐẦU dòng vì đoạn văn chứa nó xuất hiện trước trong XML).
+ * KHÔNG có cách suy ra đúng vị trí từ text thuần khi mũi tên đã tách khỏi ô
+ * — nên bảng loại này được đánh dấu KHÔNG TRÍCH XUẤT thay vì liều trích ra dữ
+ * liệu có thể sai (xem chỗ gọi hàm này trong walk() và cellRawText()).
  */
-
-// ============================================================
-// CẤU HÌNH MÁY CHỦ MATHTYPE (tùy chọn)
-// ============================================================
-// QUAN TRỌNG: phải viết đúng "import.meta.env.VITE_..." — KHÔNG dùng "?."
-// (optional chaining) ở đây. Vite chỉ thay giá trị thật vào lúc build khi
-// gặp đúng cú pháp này; viết kiểu (import.meta as any)?.env?.KEY sẽ luôn ra
-// rỗng dù biến môi trường đã cấu hình đúng trên Vercel.
-const MATHTYPE_SERVER_URL: string = import.meta.env.VITE_MATHTYPE_SERVER_URL || ''
-
-export interface DraftQuestionData {
-  key: string
-  order_index: number
-  part: QuestionPart
-  content_html: string
-  options: MCQOption[] | TrueFalseOption[]
-  correct_answer: string
-  explanation_html: string
-  points: number
-  needsReview: boolean // câu tự luận / chưa chắc chắn đáp án -> giáo viên nên rà lại
-}
-
-interface ParagraphData {
-  text: string
-  imageRIds: string[]
-  hasUnderline: boolean
-  underlinedSegments: string[]
-}
-
-type RawQType = 'multiple_choice' | 'true_false' | 'short_answer' | 'writing'
-
-interface RawOption {
-  letter: string
-  text: string
-}
-
-interface RawQuestion {
-  number: number
-  part: 1 | 2 | 3
-  type: RawQType
-  text: string
-  options: RawOption[]
-  correctAnswer: string | null
-  solution: string
-  images: ParsedImage[]
-  solutionImages: ParsedImage[]
-}
-
-// ============================================================
-// CHUẨN HÓA VĂN BẢN
-// ============================================================
-function normalizeVietnamese(text: string): string {
-  return text ? text.normalize('NFC') : ''
-}
-
-function normalizeLatex(text: string): string {
-  if (!text) return ''
-  let s = text
-  s = s.replace(/\\\[([\s\S]*?)\\\]/g, '$$$$1$$$$')
-  s = s.replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$')
-  s = s.replace(/\\begin\{align\*?\}/g, '\\begin{aligned}')
-  s = s.replace(/\\end\{align\*?\}/g, '\\end{aligned}')
-  s = s.replace(/\${3,}/g, '$$')
-  s = s.replace(/[ \t]+/g, ' ')
-  s = s.replace(/\n{3,}/g, '\n\n')
-  return s.trim()
-}
-
-function escapeHtmlPreserveLaTeX(text: string): string {
-  if (!text) return ''
-  const blocks: string[] = []
-  const protect = (m: string): string => {
-    blocks.push(m)
-    return `__LB_${blocks.length - 1}__`
+function tableHasFloatingShape(node: XNode): boolean {
+  const tag = tagOf(node);
+  if (tag === 'wp:anchor' || tag === 'v:shape' || tag === 'v:line' || tag === 'v:shapetype') return true;
+  for (const c of childrenOf(node)) {
+    if (tableHasFloatingShape(c)) return true;
   }
-  text = text.replace(/\$\$([\s\S]*?)\$\$/g, protect)
-  text = text.replace(/\$(?!\$)([\s\S]*?)\$(?!\$)/g, protect)
-  text = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  for (let i = 0; i < blocks.length; i++) text = text.replace(`__LB_${i}__`, blocks[i])
-  return text.replace(/\n/g, '<br/>')
+  return false;
 }
 
-function decodeXmlEntities(s: string): string {
-  return s
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
+/** Placeholder trần chèn vào văn bản khi gặp bảng có shape nổi (xem
+ * tableHasFloatingShape) — không có ID riêng vì không có dữ liệu gì để tra
+ * cứu lại, chỉ là một cờ báo "chỗ này có bảng không trích xuất được". */
+const HANDDRAWN_TABLE_PLACEHOLDER = '[[BBTFAIL]]';
+
+interface WalkCtx {
+  equations: Record<string, EquationEntry>;
+  images: Record<string, ImageEntry>;
+  tables: Record<string, TableEntry>;
+  counter: { n: number };
+  imgCounter: { n: number };
+  tblCounter: { n: number };
+  /** Tiêu đề gợi ý, lấy từ đoạn văn đầu tiên có style Title/Heading (nếu có). */
+  headingTitle?: string;
 }
 
-// ============================================================
-// TRÍCH XUẤT ẢNH TỪ FILE WORD
-// ============================================================
-async function extractImages(
-  zip: JSZip
-): Promise<{ images: ParsedImage[]; imageRelMap: Map<string, string> }> {
-  const images: ParsedImage[] = []
-  const imageRelMap = new Map<string, string>()
+/** 1pt = 12700 EMU (đơn vị mà <wp:extent cx="..." cy="..."/> dùng). */
+const EMU_PER_PT = 12700;
 
-  try {
-    const relsContent = await zip.file('word/_rels/document.xml.rels')?.async('string')
-    if (relsContent) {
-      const relPattern = /Id="(rId\d+)"[^>]*Target="([^"]+)"/g
-      let match: RegExpExecArray | null
-      while ((match = relPattern.exec(relsContent)) !== null) {
-        const target = match[2]
-        if (target.includes('media/')) imageRelMap.set(match[1], target.split('/').pop() || '')
+const IMAGE_MIME_BY_EXT: Record<string, { mime: string; kind: 'raster' | 'vector_legacy' }> = {
+  png: { mime: 'image/png', kind: 'raster' },
+  jpg: { mime: 'image/jpeg', kind: 'raster' },
+  jpeg: { mime: 'image/jpeg', kind: 'raster' },
+  gif: { mime: 'image/gif', kind: 'raster' },
+  bmp: { mime: 'image/bmp', kind: 'raster' },
+  wmf: { mime: 'image/wmf', kind: 'vector_legacy' },
+  emf: { mime: 'image/emf', kind: 'vector_legacy' },
+};
+
+/**
+ * Duyệt cây XML (preserveOrder) theo đúng thứ tự tài liệu, trả về text với
+ * placeholder [[EQ:CTx]] chèn đúng vị trí công thức xuất hiện.
+ *
+ * Với công thức MathType kiểu OLE cũ (<w:object> chứa <o:OLEObject> có ProgID
+ * là "Equation..." hoặc chứa "MathType"), Word không lưu dữ liệu công thức dạng
+ * text, nhưng CÓ lưu:
+ *   - Ảnh xem trước: <v:imagedata r:id="..."/> -> word/media/...
+ *   - Dữ liệu OLE gốc (chứa MTEF nhị phân — dữ liệu ĐÚNG để gửi máy chủ
+ *     MathType→LaTeX): chính <o:OLEObject r:id="..."/> -> word/embeddings/...bin
+ * Cả hai được trích ở bước resolveEquationAssets.
+ */
+function walk(node: XNode, ctx: WalkCtx): string {
+  const tag = tagOf(node);
+
+  if (tag === 'm:oMath') {
+    const id = `CT${++ctx.counter.n}`;
+    try {
+      const mathNode = parseOMathToNode(node);
+      ctx.equations[id] = { id, node: mathNode, mathml: mathNodeToMathml(mathNode), convertible: true };
+    } catch {
+      ctx.equations[id] = { id, node: null, mathml: '', convertible: false };
+    }
+    return `[[EQ:${id}]]`;
+  }
+
+  if (tag === 'w:object') {
+    const oleNode = findDeep(node, 'o:OLEObject')[0];
+    const isEquation = oleNode && /equation|mathtype/i.test(attrOf(oleNode, 'ProgID') || '');
+    if (!isEquation) return ''; // đối tượng nhúng khác (vd. bảng Excel) — ngoài phạm vi, bỏ qua
+
+    const shapeNode = findDeep(node, 'v:shape')[0];
+    const imageDataNode = findDeep(node, 'v:imagedata')[0];
+    const imageRelId = imageDataNode && attrOf(imageDataNode, 'r:id');
+    const oleRelId = attrOf(oleNode, 'r:id');
+    const style = shapeNode && attrOf(shapeNode, 'style');
+    const wMatch = style?.match(/width:([\d.]+)pt/);
+    const hMatch = style?.match(/height:([\d.]+)pt/);
+
+    const id = `CT${++ctx.counter.n}`;
+    ctx.equations[id] = {
+      id,
+      node: null,
+      mathml: '',
+      convertible: false,
+      sizePt: wMatch && hMatch ? { width: parseFloat(wMatch[1]), height: parseFloat(hMatch[1]) } : undefined,
+      __imageRelId: imageRelId,
+      __oleRelId: oleRelId,
+    };
+    return `[[EQ:${id}]]`;
+  }
+
+  if (tag === 'w:drawing') {
+    // Hình vẽ/ảnh chèn bằng "Insert > Pictures" (không phải công thức) — cấu trúc
+    // DrawingML chuẩn: w:drawing > wp:inline|wp:anchor > a:graphic > a:graphicData
+    // > pic:pic > pic:blipFill > a:blip (r:embed = id ảnh trong word/media/...),
+    // kèm wp:extent (cx/cy đơn vị EMU) cho kích thước hiển thị trong Word.
+    const blipNode = findDeep(node, 'a:blip')[0];
+    const relId = blipNode && attrOf(blipNode, 'r:embed');
+    if (!relId) return ''; // không tìm được ảnh nhúng (vd. hình vẽ SmartArt/shape thuần) — ngoài phạm vi, bỏ qua
+
+    const extentNode = findDeep(node, 'wp:extent')[0];
+    const cx = extentNode && Number(attrOf(extentNode, 'cx'));
+    const cy = extentNode && Number(attrOf(extentNode, 'cy'));
+
+    const id = `IMG${++ctx.imgCounter.n}`;
+    ctx.images[id] = {
+      id,
+      dataUrl: '',
+      mime: '',
+      kind: 'raster',
+      sizePt: cx && cy ? { width: cx / EMU_PER_PT, height: cy / EMU_PER_PT } : undefined,
+      __relId: relId,
+    };
+    return `[[IMG:${id}]]`;
+  }
+
+  if (tag === 'w:t') {
+    return childrenOf(node)
+      .map((c) => ('#text' in c ? String(c['#text']) : ''))
+      .join('');
+  }
+
+  if (tag === 'w:tab') return '\t';
+  if (tag === 'w:br' || tag === 'w:cr') return '\n';
+
+  if (tag === 'w:tbl') {
+    if (tableHasFloatingShape(node)) return `${HANDDRAWN_TABLE_PLACEHOLDER}\n`;
+    return renderTableAsMarkdown(node, ctx);
+  }
+
+  const children = childrenOf(node);
+
+  if (tag === 'w:p') {
+    const inner = children.map((c) => walk(c, ctx)).join('');
+    if (!ctx.headingTitle) {
+      const pStyle = findDeep(node, 'w:pStyle')[0];
+      const styleVal = pStyle && attrOf(pStyle, 'val');
+      const plain = inner.replace(/\[\[EQ:[^\]]+\]\]/g, '').trim();
+      if (styleVal && /^(Title|Heading ?1?)$/i.test(styleVal) && plain.length >= 3 && plain.length <= 150) {
+        ctx.headingTitle = plain;
       }
     }
-
-    for (const [filePath, entry] of Object.entries(zip.files)) {
-      if (filePath.startsWith('word/media/') && !entry.dir) {
-        const filename = filePath.split('/').pop() || ''
-        const data = await entry.async('base64')
-        const ext = filename.split('.').pop()?.toLowerCase() || ''
-        const types: Record<string, string> = {
-          png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
-          gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp', svg: 'image/svg+xml',
-        }
-        let rId = ''
-        for (const [rid, fname] of imageRelMap.entries()) {
-          if (fname === filename) { rId = rid; break }
-        }
-        images.push({
-          id: `img_${images.length}`, filename, base64: data,
-          contentType: types[ext] || 'image/png', rId,
-        })
-      }
-    }
-  } catch (err) {
-    console.warn('[docxParser] Lỗi khi trích xuất ảnh:', err)
+    return `${inner}\n`;
   }
-  return { images, imageRelMap }
+
+  return children.map((c) => walk(c, ctx)).join('');
 }
 
-// ============================================================
-// TRÍCH XUẤT + CHUYỂN ĐỔI CÔNG THỨC MATHTYPE (OLE) — TÙY CHỌN
-// ============================================================
-async function extractOleItems(zip: JSZip): Promise<Array<{ id: string; ole_b64: string }>> {
-  const relsContent = await zip.file('word/_rels/document.xml.rels')?.async('string')
-  if (!relsContent) return []
-
-  const ridToPath = new Map<string, string>()
-  const re = /<Relationship\b[^>]*\bId="(rId\d+)"[^>]*\bType="([^"]+)"[^>]*\bTarget="([^"]+)"[^>]*\/?>/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(relsContent)) !== null) {
-    const type = (m[2] || '').toLowerCase()
-    const target = (m[3] || '').replace(/^\.?\//, '')
-    if (target.toLowerCase().endsWith('.bin') && type.includes('oleobject')) {
-      ridToPath.set(m[1], 'word/' + target)
+/**
+ * Nhiều giáo án Việt Nam trình bày sẵn dạng BẢNG THẬT trong Word (ví dụ 3 cột
+ * "HOẠT ĐỘNG CỦA GV VÀ HS" | "SẢN PHẨM DỰ KIẾN" | "NLS"). Trước đây app chỉ đọc
+ * text tuần tự nên một bảng 3 cột bị "làm phẳng" thành các đoạn văn nối tiếp,
+ * MẤT HẲN ranh giới cột — đây là lý do "file gốc 3 cột mà lên web chỉ còn 1
+ * cột". renderTableAsMarkdown() dựng lại bảng gốc thành cú pháp bảng Markdown
+ * (| ô 1 | ô 2 |), giữ đúng số cột/số dòng, để:
+ *   1) Gửi cho AI dưới dạng văn bản mà AI hiểu đúng đây là một bảng nhiều cột
+ *      và phải TÁI TẠO Y NGUYÊN (xem quy tắc trong api/generate.ts).
+ *   2) Được nhận diện lại ở markdownTable.ts và render/xuất thành bảng thật
+ *      (không phải đoạn văn) cả ở bản xem trước lẫn file Word xuất ra.
+ *
+ * Trả về nội dung THÔ (chưa escape/làm phẳng) của một ô bảng: nối text các
+ * đoạn văn bình thường, nhưng nếu ô chứa BẢNG LỒNG (w:tbl) — ví dụ một bảng
+ * biến thiên đặt trong ô "SẢN PHẨM DỰ KIẾN" — thì KHÔNG đệ quy nó thành cú
+ * pháp Markdown "| |" nhiều dòng như trước đây, vì bảng nhiều dòng đó không
+ * thể nhét vừa vào MỘT dòng của bảng Markdown ngoài (bảng ngoài sẽ escape hết
+ * dấu "|" và gộp hết dấu xuống dòng thành dấu cách, biến cả bảng lồng thành
+ * một mớ ký tự "\| ... \|" vô nghĩa — đúng lỗi đã gặp). Thay vào đó, trích
+ * bảng lồng thành dữ liệu riêng (ctx.tables) và chỉ để lại một placeholder
+ * [[TBL:xxx]] tại đúng vị trí, giống cách công thức/hình vẽ dùng placeholder.
+ */
+function cellRawText(tc: XNode, ctx: WalkCtx): string {
+  const parts = childrenOf(tc).map((c) => {
+    if (tagOf(c) === 'w:tbl') {
+      if (tableHasFloatingShape(c)) return HANDDRAWN_TABLE_PLACEHOLDER;
+      const id = `TBL${++ctx.tblCounter.n}`;
+      ctx.tables[id] = { id, rows: extractTableRows(c, ctx) };
+      return `[[TBL:${id}]]`;
     }
-  }
-
-  const items: Array<{ id: string; ole_b64: string }> = []
-  for (const [rId, filePath] of ridToPath.entries()) {
-    const f = zip.file(filePath)
-    if (f) items.push({ id: rId, ole_b64: await f.async('base64') })
-  }
-  return items
-}
-
-async function convertOleToLatex(
-  items: Array<{ id: string; ole_b64: string }>,
-  serverUrl: string
-): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
-  if (!items.length || !serverUrl) return map
-  try {
-    const res = await fetch(`${serverUrl}/v1/convert`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items, wrap: true }),
-    })
-    if (!res.ok) throw new Error(`Máy chủ MathType trả về lỗi ${res.status}`)
-    const data = await res.json()
-    for (const r of data.results || []) {
-      if (r.id && r.latex && !r.error) map.set(r.id, r.latex.trim())
-    }
-  } catch (e) {
-    console.warn('[docxParser] Máy chủ MathType không phản hồi, bỏ qua chuyển đổi OLE:', e)
-  }
-  return map
-}
-
-// ============================================================
-// TRÍCH XUẤT ĐOẠN VĂN (PARAGRAPH) TỪ XML THÔ — GIỮ THÔNG TIN GẠCH CHÂN
-// ============================================================
-function extractParagraphsRaw(documentXml: string, oleLatexMap: Map<string, string>): ParagraphData[] {
-  const paragraphs: ParagraphData[] = []
-  const paraRe = /<w:p\b[\s\S]*?<\/w:p>/g
-  const runRe = /<w:r\b[\s\S]*?<\/w:r>/g
-
-  let pm: RegExpExecArray | null
-  while ((pm = paraRe.exec(documentXml)) !== null) {
-    const pXml = pm[0]
-    let text = ''
-    let hasUnderline = false
-    const underlinedSegments: string[] = []
-    const imageRIds: string[] = []
-
-    let rm: RegExpExecArray | null
-    runRe.lastIndex = 0
-    while ((rm = runRe.exec(pXml)) !== null) {
-      const runXml = rm[0]
-      const rPrBlock = runXml.match(/<w:rPr\b[\s\S]*?<\/w:rPr>/)?.[0] ?? ''
-      const isUnderlined = /<w:u\b/.test(rPrBlock)
-
-      let runText = ''
-      const wtRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g
-      let wm: RegExpExecArray | null
-      while ((wm = wtRe.exec(runXml)) !== null) runText += decodeXmlEntities(wm[1])
-      const mtRe = /<m:t\b[^>]*>([\s\S]*?)<\/m:t>/g
-      while ((wm = mtRe.exec(runXml)) !== null) runText += wm[1]
-
-      if (/<w:tab\b/.test(runXml)) runText += '\t'
-      if (/<(?:w:br|w:cr)\b/.test(runXml)) runText += '\n'
-
-      const oleM = runXml.match(/<o:OLEObject\b[^>]+r:id="(rId\d+)"/)
-      if (oleM) {
-        const latex = oleLatexMap.get(oleM[1]) ?? ''
-        if (latex) runText += ` ${latex} `
-      }
-
-      const runForImages = runXml.replace(/<w:object\b[\s\S]*?<\/w:object>/g, '')
-      const blipRe = /r:embed="(rId\d+)"/g
-      while ((wm = blipRe.exec(runForImages)) !== null) {
-        if (!imageRIds.includes(wm[1])) imageRIds.push(wm[1])
-      }
-      const vImgRe = /(?:r:id|o:relid)="(rId\d+)"/g
-      while ((wm = vImgRe.exec(runForImages)) !== null) {
-        if (!imageRIds.includes(wm[1])) imageRIds.push(wm[1])
-      }
-
-      if (isUnderlined && runText.trim()) {
-        hasUnderline = true
-        underlinedSegments.push(runText.trim())
-      }
-      text += runText
-    }
-
-    text = normalizeVietnamese(text.trim())
-    text = normalizeLatex(text)
-    text = text.replace(/[ \t]*\n[ \t]*/g, '\n').trim()
-
-    if (text || imageRIds.length > 0) {
-      paragraphs.push({ text, imageRIds, hasUnderline, underlinedSegments })
-    }
-  }
-  return paragraphs
-}
-
-// ============================================================
-// NHẬN DIỆN RANH GIỚI PHẦN 1 / 2 / 3
-// ============================================================
-function detectSections(paragraphs: ParagraphData[]) {
-  const info = { part1Start: -1, part2Start: -1, part3Start: -1 }
-  const p1 = [/PHẦN\s*1/i, /PHAN\s*1/i, /PHẦN\s+I[.\s]/i, /I\.\s*TRẮC\s*NGHIỆM/i, /I\.\s*TRAC\s*NGHIEM/i]
-  const p2 = [/PHẦN\s*2/i, /PHAN\s*2/i, /PHẦN\s+II[.\s]/i, /II\.\s*ĐÚNG\s*SAI/i, /ĐÚNG\s*SAI/i, /DUNG\s*SAI/i]
-  const p3 = [/PHẦN\s*3/i, /PHAN\s*3/i, /PHẦN\s+III[.\s]/i, /III\.\s*TRẢ\s*LỜI/i, /TRẢ\s*LỜI\s*NGẮN/i, /TRA\s*LOI\s*NGAN/i]
-
-  for (let i = 0; i < paragraphs.length; i++) {
-    const t = paragraphs[i].text
-    if (info.part1Start === -1 && p1.some((re) => re.test(t))) info.part1Start = i
-    if (info.part2Start === -1 && i > info.part1Start && p2.some((re) => re.test(t))) info.part2Start = i
-    if (info.part3Start === -1 && i > Math.max(info.part1Start, info.part2Start) && p3.some((re) => re.test(t))) info.part3Start = i
-  }
-  if (info.part1Start === -1) info.part1Start = 0
-  if (info.part2Start === -1) info.part2Start = paragraphs.length
-  if (info.part3Start === -1) info.part3Start = paragraphs.length
-  return info
-}
-
-// ============================================================
-// PHÂN TÍCH ĐÁP ÁN A/B/C/D — an toàn với công thức LaTeX bên trong
-// ============================================================
-function findOptionMarkers(text: string, startLetter: 'A' | 'C' = 'A') {
-  const letters = startLetter === 'A' ? ['A', 'B', 'C', 'D'] : ['C', 'D']
-  const result: Array<{ markerStart: number; contentStart: number }> = []
-  let inDollar = false
-  let letterIdx = 0
-
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '$' && (i === 0 || text[i - 1] !== '\\')) inDollar = !inDollar
-    if (!inDollar && letterIdx < letters.length) {
-      const letter = letters[letterIdx]
-      const charMatch = text[i].toUpperCase() === letter
-      const prevOk = i === 0 || /[\s$.)\\]]/.test(text[i - 1])
-      const next = i + 1 < text.length ? text[i + 1] : ''
-      const nextOk = next === '.' || next === ')'
-      if (charMatch && prevOk && nextOk) {
-        let contentStart = i + 2
-        while (contentStart < text.length && text[contentStart] === ' ') contentStart++
-        result.push({ markerStart: i, contentStart })
-        letterIdx++
-        i = contentStart - 1
-      }
-    }
-  }
-  return result.length === letters.length ? result : null
-}
-
-function parseSingleLineOptions(text: string): RawOption[] | null {
-  const t = text.trim()
-  if (!/^A[.)]/i.test(t)) return null
-  const markers = findOptionMarkers(t, 'A')
-  if (!markers || markers.length !== 4) return null
-  const letters = ['A', 'B', 'C', 'D']
-  const opts: RawOption[] = []
-  for (let i = 0; i < 4; i++) {
-    const start = markers[i].contentStart
-    const end = i < 3 ? markers[i + 1].markerStart : t.length
-    opts.push({ letter: letters[i], text: t.slice(start, end).trim().replace(/\.\s*$/, '').trim() })
-  }
-  return opts.some((o) => o.text !== '') ? opts : null
-}
-
-function isSingleLineOptionPara(text: string): boolean {
-  if (!/^A[.)]/i.test(text.trim())) return false
-  const markers = findOptionMarkers(text.trim(), 'A')
-  return markers !== null && markers.length >= 2
-}
-
-// ============================================================
-// PHẦN 1: TRẮC NGHIỆM NHIỀU LỰA CHỌN
-// ============================================================
-function parsePart1(paragraphs: ParagraphData[], startIdx: number, endIdx: number, images: ParsedImage[]): RawQuestion[] {
-  if (startIdx < 0 || endIdx <= startIdx) return []
-  const questions: RawQuestion[] = []
-  let currentQ: RawQuestion | null = null
-  let collectingContent = false
-  let contentBuffer: string[] = []
-  let inSolution = false
-  let solutionBuffer: string[] = []
-  let currentUnderlinedLetters: string[] = []
-  let currentOptionIdx = -1
-  let startedOptions = false
-
-  const qCauPattern = /^C(?:âu|au)\s*(\d+)\s*[.:]\s*(.*)/i
-  const optionPattern = /^\s*([A-D])\s*[.)]\s*(.*)/i
-  const answerPattern = /Ch(?:ọn|on)\s*([A-D])/i
-  const SECTION_RE = /PHẦN\s*\d|PHAN\s*\d|Trắc\s*nghiệm|Trac\s*nghiem/i
-  const SOLUTION_RE = /^L(?:ời|oi)\s*gi(?:ải|ai)/i
-
-  function attachImages(q: RawQuestion, rIds: string[]) {
-    for (const rId of rIds) {
-      const img = images.find((im) => im.rId === rId)
-      if (img && !q.images.find((im) => im.id === img.id)) q.images.push(img)
-    }
-  }
-  function attachSolutionImages(q: RawQuestion, rIds: string[]) {
-    for (const rId of rIds) {
-      const img = images.find((im) => im.rId === rId)
-      if (img && !q.solutionImages.find((im) => im.id === img.id)) q.solutionImages.push(img)
-    }
-  }
-
-  function flush() {
-    if (!currentQ) return
-    if (contentBuffer.length > 0 && !currentQ.text) currentQ.text = contentBuffer.join(' ').trim()
-    if (solutionBuffer.length > 0) currentQ.solution = solutionBuffer.join('\n').trim()
-    if (!currentQ.correctAnswer && currentUnderlinedLetters.length > 0) {
-      const ans = currentUnderlinedLetters.find((l) => /^[A-D]$/i.test(l))
-      if (ans) currentQ.correctAnswer = ans.toUpperCase()
-    }
-    if (currentQ.text) questions.push(currentQ)
-  }
-
-  for (let i = startIdx; i < endIdx; i++) {
-    const para = paragraphs[i]
-    const text = para.text
-    if (!text && para.imageRIds.length === 0) continue
-    if (SECTION_RE.test(text)) continue
-
-    const cauM = text.match(qCauPattern)
-    if (cauM) {
-      flush()
-      currentQ = {
-        number: parseInt(cauM[1]), part: 1, type: 'multiple_choice',
-        text: '', options: [], correctAnswer: null, solution: '', images: [], solutionImages: [],
-      }
-      collectingContent = true
-      inSolution = false
-      contentBuffer = cauM[2].trim() ? [cauM[2].trim()] : []
-      solutionBuffer = []
-      currentUnderlinedLetters = para.hasUnderline ? [...para.underlinedSegments] : []
-      currentOptionIdx = -1
-      startedOptions = false
-      attachImages(currentQ, para.imageRIds)
-      continue
-    }
-    if (!currentQ) continue
-    const q = currentQ
-
-    if (SOLUTION_RE.test(text)) {
-      if (contentBuffer.length > 0 && !q.text) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      collectingContent = false; inSolution = true; solutionBuffer = []
-      if (para.imageRIds.length > 0) attachSolutionImages(q, para.imageRIds)
-      continue
-    }
-    const chonM = text.match(answerPattern)
-    if (chonM) { q.correctAnswer = chonM[1].toUpperCase(); continue }
-
-    if (collectingContent && isSingleLineOptionPara(text)) {
-      if (q.options.length === 0 && contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      const opts = parseSingleLineOptions(text)
-      if (opts) {
-        q.options = opts
-        startedOptions = true; currentOptionIdx = opts.length - 1
-        if (para.hasUnderline) for (const o of opts) if (o.text) currentUnderlinedLetters.push(o.letter)
-        attachImages(q, para.imageRIds)
-        continue
-      }
-    }
-
-    const optM = text.match(optionPattern)
-    if (optM && collectingContent) {
-      if (q.options.length === 0 && contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      const letter = optM[1].toUpperCase()
-      q.options.push({ letter, text: (optM[2] || '').trim() })
-      currentOptionIdx = q.options.length - 1
-      startedOptions = true
-      if (para.hasUnderline) currentUnderlinedLetters.push(letter)
-      continue
-    }
-
-    if (collectingContent && startedOptions && currentOptionIdx >= 0 && text && !inSolution) {
-      if (!/^H(?:ình|inh)\s*\d+/i.test(text)) {
-        q.options[currentOptionIdx].text = (q.options[currentOptionIdx].text + ' ' + text).trim()
-        if (para.hasUnderline) currentUnderlinedLetters.push(q.options[currentOptionIdx].letter)
-      }
-      attachImages(q, para.imageRIds)
-      continue
-    }
-
-    if (collectingContent && text && !inSolution && !startedOptions) {
-      if (/^H(?:ình|inh)\s*\d+/i.test(text)) { attachImages(q, para.imageRIds); continue }
-      contentBuffer.push(text)
-      if (para.hasUnderline) currentUnderlinedLetters.push(...para.underlinedSegments)
-    }
-    if (inSolution && text && !/^H(?:ình|inh)\s*\d+/i.test(text)) solutionBuffer.push(text)
-    if (para.imageRIds.length > 0) {
-      if (inSolution) attachSolutionImages(q, para.imageRIds)
-      else attachImages(q, para.imageRIds)
-    }
-  }
-  flush()
-  questions.sort((a, b) => a.number - b.number)
-  return questions
-}
-
-// ============================================================
-// PHẦN 2: ĐÚNG / SAI (4 Ý a, b, c, d)
-// ============================================================
-function parsePart2(paragraphs: ParagraphData[], startIdx: number, endIdx: number, images: ParsedImage[]): RawQuestion[] {
-  if (startIdx < 0 || startIdx >= paragraphs.length) return []
-  const questions: RawQuestion[] = []
-  let currentQ: RawQuestion | null = null
-  let collectingContent = false
-  let contentBuffer: string[] = []
-  let inSolution = false
-  let solutionBuffer: string[] = []
-  let trueStatements: Set<string> = new Set()
-  let currentStmtIdx = -1
-  let startedStatements = false
-
-  const qPattern = /^C(?:âu|au)\s*(\d+)\s*[.:]\s*(.*)/i
-  const stmtPattern = /^\s*([a-d])\s*[).]\s*(.*)/i
-  const SECTION_RE = /PHẦN\s*\d|PHAN\s*\d/i
-  const SOLUTION_RE = /^L(?:ời|oi)\s*gi(?:ải|ai)/i
-
-  function attachImages(q: RawQuestion, rIds: string[]) {
-    for (const rId of rIds) {
-      const img = images.find((im) => im.rId === rId)
-      if (img && !q.images.find((im) => im.id === img.id)) q.images.push(img)
-    }
-  }
-
-  function flush() {
-    if (!currentQ) return
-    if (contentBuffer.length > 0 && !currentQ.text) currentQ.text = contentBuffer.join(' ').trim()
-    if (solutionBuffer.length > 0) currentQ.solution = solutionBuffer.join(' ').trim()
-    if (currentQ.text) questions.push(currentQ)
-  }
-
-  for (let i = startIdx; i < endIdx; i++) {
-    const para = paragraphs[i]
-    const text = para.text
-    if (!text && para.imageRIds.length === 0) continue
-    if (SECTION_RE.test(text)) continue
-
-    const qM = text.match(qPattern)
-    if (qM) {
-      flush()
-      currentQ = {
-        number: parseInt(qM[1]), part: 2, type: 'true_false',
-        text: '', options: [], correctAnswer: null, solution: '', images: [], solutionImages: [],
-      }
-      collectingContent = true; inSolution = false
-      contentBuffer = qM[2].trim() ? [qM[2].trim()] : []
-      solutionBuffer = []; trueStatements = new Set()
-      currentStmtIdx = -1; startedStatements = false
-      attachImages(currentQ, para.imageRIds)
-      continue
-    }
-    if (!currentQ) continue
-    const q = currentQ
-
-    if (SOLUTION_RE.test(text)) {
-      if (contentBuffer.length > 0 && !q.text) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      collectingContent = false; inSolution = true; solutionBuffer = []
-      continue
-    }
-
-    const stmtM = text.match(stmtPattern)
-    if (stmtM && collectingContent) {
-      if (q.options.length === 0 && contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      const letter = stmtM[1].toLowerCase()
-      q.options.push({ letter, text: (stmtM[2] || '').trim() })
-      currentStmtIdx = q.options.length - 1
-      startedStatements = true
-      if (para.hasUnderline) trueStatements.add(letter)
-      continue
-    }
-
-    if (collectingContent && startedStatements && currentStmtIdx >= 0 && text && !inSolution) {
-      if (!/^H(?:ình|inh)\s*\d+/i.test(text)) {
-        q.options[currentStmtIdx].text = (q.options[currentStmtIdx].text + ' ' + text).trim()
-        if (para.hasUnderline) trueStatements.add(q.options[currentStmtIdx].letter.toLowerCase())
-      }
-      attachImages(q, para.imageRIds)
-      continue
-    }
-
-    if (collectingContent && text && !inSolution && !startedStatements) {
-      if (!/^H(?:ình|inh)\s*\d+/i.test(text)) contentBuffer.push(text)
-    }
-    if (inSolution && text && !/^H(?:ình|inh)\s*\d+/i.test(text)) solutionBuffer.push(text)
-    if (para.imageRIds.length > 0 && !inSolution) attachImages(q, para.imageRIds)
-  }
-  flush()
-
-  // Gán correctAnswer dạng "a,c,d" theo các ý được gạch chân (đúng)
-  for (const q of questions) {
-    for (const opt of q.options) {
-      ;(opt as any).isCorrect = trueStatements.has(opt.letter.toLowerCase())
-    }
-  }
-  questions.sort((a, b) => a.number - b.number)
-  return questions
-}
-
-// ============================================================
-// PHẦN 3: TRẢ LỜI NGẮN
-// ============================================================
-function parsePart3(paragraphs: ParagraphData[], startIdx: number, endIdx: number, images: ParsedImage[]): RawQuestion[] {
-  if (startIdx < 0 || startIdx >= paragraphs.length) return []
-  const questions: RawQuestion[] = []
-  let currentQ: RawQuestion | null = null
-  let collectingContent = false
-  let contentBuffer: string[] = []
-  let solutionBuffer: string[] = []
-
-  const qPattern = /^C(?:âu|au)\s*(\d+)\s*[.:]\s*(.*)/i
-  const ansPattern = /^[*\s]*(?:Đ|D)áp\s*(?:án|an)[:\s]*(.+)/i
-  const SECTION_RE = /PHẦN\s*\d|PHAN\s*\d/i
-  const SOLUTION_RE = /^L(?:ời|oi)\s*gi(?:ải|ai)/i
-
-  function attachImages(q: RawQuestion, rIds: string[]) {
-    for (const rId of rIds) {
-      const img = images.find((im) => im.rId === rId)
-      if (img && !q.images.find((im) => im.id === img.id)) q.images.push(img)
-    }
-  }
-
-  function flush() {
-    if (!currentQ) return
-    if (contentBuffer.length > 0) currentQ.text = contentBuffer.join(' ').trim()
-    if (solutionBuffer.length > 0) currentQ.solution = solutionBuffer.join(' ').trim()
-    if (!currentQ.correctAnswer) currentQ.type = 'writing'
-    if (currentQ.text) questions.push(currentQ)
-  }
-
-  for (let i = startIdx; i < endIdx; i++) {
-    const para = paragraphs[i]
-    const text = para.text
-    if (!text && para.imageRIds.length === 0) continue
-    if (SECTION_RE.test(text)) continue
-
-    const qM = text.match(qPattern)
-    if (qM) {
-      flush()
-      currentQ = {
-        number: parseInt(qM[1]), part: 3, type: 'short_answer',
-        text: '', options: [], correctAnswer: null, solution: '', images: [], solutionImages: [],
-      }
-      collectingContent = true
-      contentBuffer = qM[2].trim() ? [qM[2].trim()] : []
-      solutionBuffer = []
-      attachImages(currentQ, para.imageRIds)
-      continue
-    }
-    if (!currentQ) continue
-    const q = currentQ
-
-    if (SOLUTION_RE.test(text)) {
-      if (contentBuffer.length > 0) { q.text = contentBuffer.join(' ').trim(); contentBuffer = [] }
-      collectingContent = false; solutionBuffer = []
-      continue
-    }
-    const ansM = text.match(ansPattern)
-    if (ansM) { q.correctAnswer = ansM[1].trim(); continue }
-
-    if (collectingContent && text) {
-      if (/^H(?:ình|inh)\s*\d+/i.test(text)) { attachImages(q, para.imageRIds); continue }
-      contentBuffer.push(text)
-    }
-    if (!collectingContent && text && !/^C(?:âu|au)\s*\d+/.test(text)) {
-      if (!/^H(?:ình|inh)\s*\d+/i.test(text) && !ansPattern.test(text)) solutionBuffer.push(text)
-    }
-    if (para.imageRIds.length > 0) attachImages(q, para.imageRIds)
-  }
-  flush()
-  questions.sort((a, b) => a.number - b.number)
-  return questions
-}
-
-// ============================================================
-// GHÉP ẢNH VÀO HTML (base64 inline, không bao giờ vỡ link)
-// ============================================================
-function imagesToHtml(images: ParsedImage[]): string {
-  return images
-    .map((img) => `<img src="data:${img.contentType};base64,${img.base64}" style="max-width:100%" />`)
+    return walk(c, ctx);
+  });
+  return parts
     .join('')
+    .replace(/\n+/g, ' ') // Markdown table: mỗi ô chỉ được nằm trên 1 dòng
+    .replace(/\|/g, '\\|') // tránh dấu | trong nội dung phá vỡ cú pháp bảng
+    .trim();
+}
+
+/** Trích một bảng (kể cả bảng lồng bên trong) thành mảng dòng/cột thô, đệm
+ * cho đủ số cột bằng dòng dài nhất — dùng cho cả bảng ngoài (renderTableAsMarkdown)
+ * và bảng lồng (lưu vào ctx.tables, xem cellRawText ở trên). */
+function extractTableRows(tblNode: XNode, ctx: WalkCtx): string[][] {
+  const rows = childrenOf(tblNode).filter((c) => tagOf(c) === 'w:tr');
+  const rowCells: string[][] = rows.map((tr) => {
+    const cells = childrenOf(tr).filter((c) => tagOf(c) === 'w:tc');
+    return cells.map((tc) => cellRawText(tc, ctx));
+  });
+  const colCount = Math.max(...rowCells.map((r) => r.length), 1);
+  return rowCells.map((r) => {
+    const padded = [...r];
+    while (padded.length < colCount) padded.push('');
+    return padded;
+  });
+}
+
+function renderTableAsMarkdown(tblNode: XNode, ctx: WalkCtx): string {
+  const rowCells = extractTableRows(tblNode, ctx);
+  if (rowCells.length === 0) return '';
+  const colCount = rowCells[0].length;
+
+  const lines = [
+    `| ${rowCells[0].join(' | ')} |`,
+    `| ${Array(colCount).fill('---').join(' | ')} |`,
+    ...rowCells.slice(1).map((r) => `| ${r.join(' | ')} |`),
+  ];
+  return lines.join('\n') + '\n';
+}
+
+/** Đọc word/_rels/document.xml.rels -> map relationship Id -> đường dẫn file trong zip. */
+function parseRelationships(relsXml: string): Record<string, string> {
+  const map: Record<string, string> = {};
+  const tagRegex = /<Relationship\b[^>]*\/?>/g;
+  for (const tag of relsXml.match(tagRegex) || []) {
+    const id = tag.match(/Id="([^"]+)"/)?.[1];
+    const target = tag.match(/Target="([^"]+)"/)?.[1];
+    if (id && target) map[id] = target;
+  }
+  return map;
+}
+
+/** Trích ảnh xem trước + dữ liệu OLE gốc cho các công thức OLE (dùng __imageRelId/__oleRelId tạm gắn lúc walk). */
+async function resolveEquationAssets(zip: JSZip, equations: Record<string, EquationEntry>) {
+  const relsFile = zip.file('word/_rels/document.xml.rels');
+  const relsMap = relsFile ? parseRelationships(await relsFile.async('text')) : {};
+
+  for (const eq of Object.values(equations)) {
+    const imageRelId = eq.__imageRelId;
+    const oleRelId = eq.__oleRelId;
+    delete eq.__imageRelId;
+    delete eq.__oleRelId;
+
+    if (imageRelId) {
+      const target = relsMap[imageRelId];
+      if (target) {
+        const path = `word/${target.replace(/^\.?\/?/, '')}`;
+        const imgFile = zip.file(path);
+        const ext = (target.split('.').pop() || '').toLowerCase();
+        const info = IMAGE_MIME_BY_EXT[ext];
+        if (imgFile && info) {
+          const base64 = await imgFile.async('base64');
+          eq.previewImage = { dataUrl: `data:${info.mime};base64,${base64}`, mime: info.mime, kind: info.kind };
+        }
+      }
+    }
+
+    if (oleRelId) {
+      const target = relsMap[oleRelId];
+      if (target) {
+        const path = `word/${target.replace(/^\.?\/?/, '')}`;
+        const binFile = zip.file(path);
+        if (binFile) {
+          eq.oleObjectBase64 = await binFile.async('base64');
+        }
+      }
+    }
+  }
+}
+
+/** Trích dữ liệu ảnh thật (base64) cho các hình vẽ/ảnh minh hoạ, dùng __relId tạm gắn lúc walk(). */
+async function resolveImageAssets(zip: JSZip, images: Record<string, ImageEntry>) {
+  const relsFile = zip.file('word/_rels/document.xml.rels');
+  const relsMap = relsFile ? parseRelationships(await relsFile.async('text')) : {};
+
+  for (const img of Object.values(images)) {
+    const relId = img.__relId;
+    delete img.__relId;
+    if (!relId) continue;
+
+    const target = relsMap[relId];
+    if (!target) continue;
+
+    const path = `word/${target.replace(/^\.?\/?/, '')}`;
+    const imgFile = zip.file(path);
+    const ext = (target.split('.').pop() || '').toLowerCase();
+    const info = IMAGE_MIME_BY_EXT[ext];
+    if (imgFile && info) {
+      const base64 = await imgFile.async('base64');
+      img.dataUrl = `data:${info.mime};base64,${base64}`;
+      img.mime = info.mime;
+      img.kind = info.kind;
+    }
+  }
+
+  // Ảnh không trích được dữ liệu (định dạng lạ/không tìm thấy file) -> loại khỏi
+  // sổ đăng ký, để lúc hiển thị/xuất Word hiện đúng "không trích được" thay vì
+  // một ảnh rỗng.
+  for (const [id, img] of Object.entries(images)) {
+    if (!img.dataUrl) delete images[id];
+  }
+}
+
+/** Dò tên bài từ vài dòng đầu (mẫu "BÀI ...", "CHỦ ĐỀ ...", "CHUYÊN ĐỀ ..."). */
+function findTitleLineInText(text: string): string | undefined {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 25);
+  const match = lines.find((l) => /^(BÀI|CHỦ ĐỀ|CHUYÊN ĐỀ)\b/iu.test(l) && l.length <= 150);
+  return match;
+}
+
+/** Suy ra tên bài từ tên file khi không tìm được trong nội dung (bỏ mã số/hậu tố viết tắt). */
+function suggestTitleFromFilename(fileName: string): string {
+  let base = fileName.replace(/\.docx$/i, '').replace(/_/g, ' ');
+  const tokens = base.split(/\s+/).filter(Boolean);
+
+  let startIdx = tokens.findIndex((t) => /^(BÀI|CHỦ|CHUYÊN)/iu.test(t));
+  if (startIdx === -1) startIdx = tokens.findIndex((t) => /^\p{Lu}\p{Ll}{3,}/u.test(t));
+  if (startIdx === -1) startIdx = 0;
+
+  const kept = tokens.slice(startIdx);
+  while (kept.length > 1 && /^\p{Lu}{2,6}$/u.test(kept[kept.length - 1])) kept.pop();
+
+  const result = kept.join(' ').trim();
+  return result || base.trim();
 }
 
 /**
- * Phát hiện các dấu hiệu công thức/nội dung có khả năng bị lỗi sau khi tách
- * từ Word, để đánh dấu "cần rà lại" thay vì để lọt ra cho học sinh thấy:
- *  - Số lượng \left và \right không khớp nhau (dấu ngoặc lớn không đủ cặp) —
- *    thường do máy chủ chuyển đổi MathType tạo LaTeX chưa hoàn chỉnh.
- *  - Dấu nháy/ngoặc kép nằm sát ngay cạnh dấu $ — dấu hiệu công thức bị lẫn
- *    ký tự trích dẫn từ câu văn xung quanh trong lúc ghép nội dung.
+ * Phân tích file .docx (giáo án gốc): trích văn bản đúng thứ tự kèm placeholder
+ * công thức [[EQ:CTx]], sổ đăng ký công thức (MathNode/MathML/ảnh/dữ liệu OLE gốc),
+ * và tên bài gợi ý để tự điền vào form.
  */
-function detectMathIssues(html: string): boolean {
-  if (!html) return false
-  const leftCount = (html.match(/\\left/g) || []).length
-  const rightCount = (html.match(/\\right/g) || []).length
-  if (leftCount !== rightCount) return true
-  if (/["'”“‘’]\s*\$|\$\s*["'”“‘’]/.test(html)) return true
-  return false
-}
+export async function parseDocxFile(file: File): Promise<ParsedDocument> {
+  const arrayBuffer = await file.arrayBuffer();
 
-function rawToDraft(q: RawQuestion, index: number): DraftQuestionData {
-  const contentHtml = escapeHtmlPreserveLaTeX(q.text) + imagesToHtml(q.images)
-  const explanationHtml = escapeHtmlPreserveLaTeX(q.solution) + imagesToHtml(q.solutionImages)
+  // Bản HTML để người dùng đối chiếu trực quan với file gốc (không dùng để gửi AI)
+  const htmlResult = await mammoth.convertToHtml({ arrayBuffer });
 
-  if (q.type === 'multiple_choice') {
-    const options: MCQOption[] = ['A', 'B', 'C', 'D'].map((letter) => {
-      const found = q.options.find((o) => o.letter === letter)
-      return { key: letter, html: escapeHtmlPreserveLaTeX(found?.text || '') }
-    })
-    const hasMathIssue =
-      detectMathIssues(contentHtml) || detectMathIssues(explanationHtml) || options.some((o) => detectMathIssues(o.html))
-    return {
-      key: `q_${index}`, order_index: index + 1, part: 'mcq',
-      content_html: contentHtml, options,
-      correct_answer: q.correctAnswer || 'A',
-      explanation_html: explanationHtml, points: 0.25,
-      needsReview: !q.correctAnswer || hasMathIssue,
+  const equations: Record<string, EquationEntry> = {};
+  const images: Record<string, ImageEntry> = {};
+  const tables: Record<string, TableEntry> = {};
+  let sourceTextWithPlaceholders = '';
+  let headingTitle: string | undefined;
+
+  const zip = await JSZip.loadAsync(arrayBuffer);
+  const docXmlFile = zip.file('word/document.xml');
+  if (docXmlFile) {
+    const xml = await docXmlFile.async('text');
+    const parser = new XMLParser({ ignoreAttributes: false, preserveOrder: true, trimValues: false });
+    const parsed: XNode[] = parser.parse(xml);
+
+    const documentNode = findDeep({ root: parsed } as any, 'w:document')[0];
+    const bodyNode = documentNode && findDeep(documentNode, 'w:body')[0];
+    const ctx: WalkCtx = { equations, images, tables, counter: { n: 0 }, imgCounter: { n: 0 }, tblCounter: { n: 0 } };
+
+    if (bodyNode) {
+      sourceTextWithPlaceholders = childrenOf(bodyNode)
+        .map((c) => walk(c, ctx))
+        .join('')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
     }
+
+    headingTitle = ctx.headingTitle;
+    await resolveEquationAssets(zip, equations);
+    await resolveImageAssets(zip, images);
   }
 
-  if (q.type === 'true_false') {
-    const options: TrueFalseOption[] = ['a', 'b', 'c', 'd'].map((letter) => {
-      const found = q.options.find((o) => o.letter === letter) as (RawOption & { isCorrect?: boolean }) | undefined
-      return { key: letter, html: escapeHtmlPreserveLaTeX(found?.text || ''), correct: !!found?.isCorrect }
-    })
-    const hasMathIssue =
-      detectMathIssues(contentHtml) || detectMathIssues(explanationHtml) || options.some((o) => detectMathIssues(o.html))
-    return {
-      key: `q_${index}`, order_index: index + 1, part: 'true_false',
-      content_html: contentHtml, options,
-      correct_answer: '',
-      explanation_html: explanationHtml, points: 1,
-      needsReview: !options.some((o) => o.correct) || hasMathIssue,
-    }
-  }
+  const equationCount = Object.keys(equations).length;
+  const nonConvertibleEquationCount = Object.values(equations).filter((e) => !e.convertible).length;
 
-  // short_answer / writing -> gộp chung short_answer, giáo viên rà lại nếu writing (tự luận)
-  const hasMathIssue = detectMathIssues(contentHtml) || detectMathIssues(explanationHtml)
-  return {
-    key: `q_${index}`, order_index: index + 1, part: 'short_answer',
-    content_html: contentHtml, options: [],
-    correct_answer: q.correctAnswer || '',
-    explanation_html: explanationHtml, points: 0.5,
-    needsReview: !q.correctAnswer || hasMathIssue,
-  }
-}
-
-// ============================================================
-// HÀM CHÍNH — GỌI TỪ GIAO DIỆN SOẠN ĐỀ
-// ============================================================
-export interface ParseWordResult {
-  questions: DraftQuestionData[]
-  mathTypeDetected: boolean
-  mathTypeServerConfigured: boolean
-  mathTypeConvertedCount: number
-}
-
-export async function parseWordExam(file: File): Promise<ParseWordResult> {
-  const arrayBuffer = await file.arrayBuffer()
-  const zip = await JSZip.loadAsync(arrayBuffer)
-
-  const { images } = await extractImages(zip)
-  const oleItems = await extractOleItems(zip)
-  const mathTypeDetected = oleItems.length > 0
-  const mathTypeServerConfigured = !!MATHTYPE_SERVER_URL
-
-  let oleLatexMap = new Map<string, string>()
-  if (mathTypeDetected && mathTypeServerConfigured) {
-    oleLatexMap = await convertOleToLatex(oleItems, MATHTYPE_SERVER_URL)
-  }
-
-  const documentXml = await zip.file('word/document.xml')?.async('string')
-  if (!documentXml) throw new Error('Không tìm thấy document.xml — file Word có thể bị hỏng.')
-
-  const paragraphs = extractParagraphsRaw(documentXml, oleLatexMap)
-  const sectionInfo = detectSections(paragraphs)
-
-  const part1 = parsePart1(paragraphs, sectionInfo.part1Start, sectionInfo.part2Start, images)
-  const part2 = parsePart2(paragraphs, sectionInfo.part2Start, sectionInfo.part3Start, images)
-  const part3 = parsePart3(paragraphs, sectionInfo.part3Start, paragraphs.length, images)
-
-  const all = [...part1, ...part2, ...part3]
-  const questions = all.map((q, i) => rawToDraft(q, i))
+  const suggestedTitle =
+    headingTitle || findTitleLineInText(sourceTextWithPlaceholders) || suggestTitleFromFilename(file.name);
 
   return {
-    questions,
-    mathTypeDetected,
-    mathTypeServerConfigured,
-    mathTypeConvertedCount: oleLatexMap.size,
-  }
+    fileName: file.name,
+    sourceTextWithPlaceholders,
+    rawHtml: htmlResult.value,
+    equations,
+    equationCount,
+    nonConvertibleEquationCount,
+    images,
+    tables,
+    suggestedTitle,
+  };
 }
