@@ -16,12 +16,12 @@ import {
   PaperSize,
   buildClassLayoutFor,
   classLayout,
-  grid35Template,
   p3Fillable,
   resolveClassPaper,
   schoolTemplate,
 } from './sheetTemplates'
 import { SCHOOL_FORM_LIMITS, schoolFormTemplate } from './schoolForm'
+import { ENGLISH, englishTemplate } from './englishSheet'
 
 // ---------------- KIỂU DỮ LIỆU ----------------
 
@@ -37,10 +37,17 @@ export interface PaperConfig {
   /**
    * Loại phiếu: 'school' = phiếu tô ô in sẵn của trường (có phách),
    * 'class' = phiếu tô ô do web tạo (đúng số câu),
-   * 'grid35' = phiếu 35 câu in sẵn chữ A B C D trong ô (không có ô vuông đen, có Mã đề thi + Mã phách),
+   * 'english' = phiếu Tiếng Anh do web tạo (35 trắc nghiệm + 12 tự luận; Phần B nằm ở Phần III, n3 = 12),
    * không có = phiếu viết tay kiểu cũ.
    */
   sheet?: SheetKind
+  /**
+   * Phiếu Tiếng Anh — cách chấm Phần B (tự luận):
+   *  'manual' = chấm tay: giáo viên đánh dấu ✓ (hoặc tô) ô Đ/S ở cột "GV chấm" trên giấy (máy đọc), hoặc bấm chấm trên ảnh cắt từng câu;
+   *  'ai' = chấm máy: AI đọc chữ viết tay câu 36–47, so đáp án, đề xuất điểm; câu khó đọc tô vàng để giáo viên duyệt.
+   * Ở cả hai chế độ, điểm giáo viên chấm (ô Đ/S trên giấy hoặc bấm trên màn hình) luôn được ưu tiên.
+   */
+  essayMode?: 'ai' | 'manual'
   /** Nhận diện bài làm: 'phach' = mã phách + số phách (bài đã cắt phách), 'name' = họ tên viết tay */
   identity?: 'phach' | 'name'
   /** Khổ phiếu lớp: 'A5' = nửa trang A4 (2 phiếu/tờ), 'A4' = 1 phiếu/tờ. Đợt chấm cũ không có -> tự chọn theo số câu */
@@ -55,7 +62,7 @@ export interface PaperConfig {
   /**
    * Phần III của phiếu lớp (web tạo): 'bubble' = lưới tô ô chuẩn Bộ GD&ĐT (4 cột: dấu −, dấu phẩy, chữ số) đọc bằng xử lý ảnh;
    * 'write' / không có = ô viết tay, AI đọc (đợt chấm tạo trước phiên bản này — giữ nguyên để phiếu đã in vẫn quét được).
-   * Phiếu trường, phiếu 35 câu không dùng trường này.
+   * Phiếu trường, phiếu Tiếng Anh không dùng trường này.
    */
   p3Mode?: 'bubble' | 'write'
   /**
@@ -100,7 +107,49 @@ export function skipsP3(cfg: PaperConfig): boolean {
   return cfg.parts === 'p12' || cfg.n3 === 0
 }
 
-export type SheetKind = 'school' | 'class' | 'grid35'
+export type SheetKind = 'school' | 'class' | 'english'
+
+/** Đợt chấm dùng phiếu Tiếng Anh (35 trắc nghiệm + 12 tự luận) */
+export function isEnglish(cfg: PaperConfig): boolean {
+  return cfg.sheet === 'english'
+}
+
+/** Chế độ chấm Phần B của phiếu Tiếng Anh (mặc định chấm tay — an toàn khi chữ viết tay khó đọc) */
+export function essayModeOf(cfg: PaperConfig): 'ai' | 'manual' {
+  return cfg.essayMode === 'ai' ? 'ai' : 'manual'
+}
+
+/**
+ * Đợt chấm cũ dùng mẫu phiếu đã ngừng hỗ trợ ("Phiếu 35 câu chữ A B C D trong ô" — đã xoá):
+ * vẫn xem được kết quả đã lưu, không quét thêm phiếu.
+ */
+export function isRetiredSheet(cfg: PaperConfig): boolean {
+  return (cfg.sheet as string | undefined) === 'grid35'
+}
+
+/** Cấu hình cố định của đợt chấm phiếu Tiếng Anh: 35 × 0,2 + 12 × 0,25 = 10 điểm */
+export const ENGLISH_CONFIG: PaperConfig = {
+  n1: ENGLISH.n1,
+  n2: 0,
+  n3: ENGLISH.n3,
+  p1: ENGLISH.p1,
+  p2: 0,
+  p3: ENGLISH.p3,
+  tfMethod: 'ministry_partial',
+  sheet: 'english',
+  identity: 'phach',
+  essayMode: 'manual',
+}
+
+/** Số câu trên đề của câu Phần III thứ i (0-based): phiếu Tiếng Anh câu tự luận đầu là câu 36 */
+export function p3No(cfg: PaperConfig, i: number): number {
+  return isEnglish(cfg) ? ENGLISH.firstEssay + i : i + 1
+}
+
+/** Tên các phần để hiển thị: phiếu Tiếng Anh dùng Phần A (trắc nghiệm), Phần B (tự luận) */
+export function partNames(cfg: PaperConfig): { p1: string; p2: string; p3: string } {
+  return isEnglish(cfg) ? { p1: 'Phần A', p2: 'Phần II', p3: 'Phần B' } : { p1: 'Phần I', p2: 'Phần II', p3: 'Phần III' }
+}
 
 export const DEFAULT_CONFIG: PaperConfig = {
   n1: 12,
@@ -120,6 +169,11 @@ export interface PaperAnswers {
   p1: (string | null)[] // 'A' | 'B' | 'C' | 'D'
   p2: (boolean | null)[][] // [câu][ý a..d], true = Đúng
   p3: (string | null)[]
+  /**
+   * Phiếu Tiếng Anh: điểm GIÁO VIÊN chấm cho từng câu Phần B (0 … p3; null = chưa chấm tay).
+   * Có giá trị thì luôn được dùng thay cho kết quả so đáp án tự động. Đáp án (phiếu khoá) không dùng trường này.
+   */
+  p3Score?: (number | null)[]
 }
 
 /** Mã ô dùng để đánh dấu: "1.9" (Phần 1 câu 9), "2.3b" (Phần 2 câu 3 ý b), "3.5" */
@@ -152,8 +206,9 @@ export interface OverlayGeo {
   h: number
   rows: {
     id: CellId
-    /** 4 = cột tô Số báo danh / Mã đề (phiếu chuẩn dạng trường) — chỉ để hiển thị, không chấm */
-    part: 1 | 2 | 3 | 4
+    /** 4 = cột tô Số báo danh / Mã đề (phiếu chuẩn dạng trường, phiếu Tiếng Anh) — chỉ để hiển thị, không chấm;
+     *  5 = ô điểm giáo viên (Đ/S) của câu tự luận (phiếu Tiếng Anh) */
+    part: 1 | 2 | 3 | 4 | 5
     centers: Pt[]
     r: number
     chosen: number | null
@@ -295,6 +350,113 @@ export function paperShortEqual(ans: string, key: string): boolean {
   return false
 }
 
+// ---------------- TIẾNG ANH: SO ĐÁP ÁN DẠNG CHỮ ----------------
+
+/** Bài làm Phần B (Tiếng Anh): giữ nguyên chữ học sinh viết, chỉ gom khoảng trắng */
+export function normalizeEssay(raw: unknown): { value: string | null; warn: string } {
+  const s = String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return { value: s || null, warn: '' }
+}
+
+/**
+ * Dạng chuẩn để so câu tiếng Anh: chữ thường, thống nhất dấu nháy, bỏ dấu câu cuối câu, gom khoảng trắng,
+ * mở rộng các dạng viết tắt chắc chắn (don't = do not, can't = cannot, I'm = I am, they're = they are, …).
+ * KHÔNG mở rộng 's / 'd (nhiều nghĩa) — muốn chấp nhận cả hai cách thì ghi nhiều đáp án, ngăn bằng dấu |.
+ */
+export function essayCanon(s: string): string {
+  let t = (s || '')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[‘’ʼ`´]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s*'\s*/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+  t = t
+    .replace(/\bwon't\b/g, 'will not')
+    .replace(/\bshan't\b/g, 'shall not')
+    .replace(/\bcan't\b/g, 'cannot')
+    .replace(/\bcan not\b/g, 'cannot')
+    .replace(/n't\b/g, ' not')
+    .replace(/'m\b/g, ' am')
+    .replace(/'re\b/g, ' are')
+    .replace(/'ve\b/g, ' have')
+    .replace(/'ll\b/g, ' will')
+  return t
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/^["'(\[]+|["')\]]+$/g, '')
+    .replace(/[.!?;,]+$/g, '')
+    .replace(/^["'(\[]+|["')\]]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Các đáp án chấp nhận của một câu: ngăn bằng dấu | hoặc xuống dòng (VD "happiness | happyness") */
+export function essayAlternatives(key: string): string[] {
+  return (key || '')
+    .split(/\s*[|\n]\s*/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+}
+
+/** Bài làm khớp một trong các đáp án chấp nhận (so theo dạng chuẩn essayCanon) */
+export function englishTextEqual(ans: string, key: string): boolean {
+  const a = essayCanon(ans)
+  if (!a) return false
+  return essayAlternatives(key).some((k) => essayCanon(k) === a)
+}
+
+/** Điểm một câu Phần III / Phần B của bài làm */
+export interface P3Point {
+  pts: number
+  ok: boolean
+  /** false = phiếu Tiếng Anh chấm tay mà giáo viên chưa chấm câu này */
+  graded: boolean
+  /** điểm do giáo viên chấm (ô Đ/S trên giấy hoặc bấm trên màn hình) */
+  byTeacher: boolean
+}
+
+export function p3Point(ans: PaperAnswers, key: PaperAnswers, i: number, cfg: PaperConfig): P3Point {
+  const a = ans.p3[i] || ''
+  const k = key.p3[i] || ''
+  if (!isEnglish(cfg)) {
+    const ok = !!a && paperShortEqual(a, k)
+    return { pts: ok ? cfg.p3 : 0, ok, graded: true, byTeacher: false }
+  }
+  const t = ans.p3Score?.[i]
+  if (typeof t === 'number' && Number.isFinite(t)) {
+    const pts = Math.max(0, Math.min(cfg.p3, t))
+    return { pts, ok: pts >= cfg.p3 - 1e-9, graded: true, byTeacher: true }
+  }
+  if (essayModeOf(cfg) === 'ai') {
+    const ok = !!a && englishTextEqual(a, k)
+    return { pts: ok ? cfg.p3 : 0, ok, graded: true, byTeacher: false }
+  }
+  return { pts: 0, ok: false, graded: false, byTeacher: false }
+}
+
+/** Phiếu Tiếng Anh chấm tay: các câu Phần B (0-based) giáo viên chưa chấm */
+export function ungradedEssays(ans: PaperAnswers, cfg: PaperConfig): number[] {
+  if (!isEnglish(cfg) || essayModeOf(cfg) === 'ai') return []
+  const out: number[] = []
+  for (let i = 0; i < cfg.n3; i++) {
+    const t = ans.p3Score?.[i]
+    if (!(typeof t === 'number' && Number.isFinite(t))) out.push(i)
+  }
+  return out
+}
+
+/** Hai cách ghi đáp số / câu trả lời Phần III có cùng nghĩa không (để đối chiếu 2 lần đọc, 2 chỗ trong bảng đáp án) */
+function p3Same(x: string | null, y: string | null, cfg: PaperConfig): boolean {
+  if (!x && !y) return true
+  if (!x || !y) return false
+  if (x === y) return true
+  return isEnglish(cfg) ? essayCanon(x) === essayCanon(y) : paperShortEqual(x, y)
+}
+
 // ---------------- CHUYỂN KẾT QUẢ AI -> DỮ LIỆU CHUẨN ----------------
 
 export function emptyAnswers(cfg: PaperConfig): PaperAnswers {
@@ -302,6 +464,7 @@ export function emptyAnswers(cfg: PaperConfig): PaperAnswers {
     p1: Array.from({ length: cfg.n1 }, () => null),
     p2: Array.from({ length: cfg.n2 }, () => [null, null, null, null]),
     p3: Array.from({ length: cfg.n3 }, () => null),
+    ...(isEnglish(cfg) ? { p3Score: Array.from({ length: cfg.n3 }, () => null) } : {}),
   }
 }
 
@@ -340,7 +503,7 @@ export function parseAiRead(raw: any, cfg: PaperConfig, model = ''): ReadResult 
   const r3 = asArray(raw?.p3)
   if (r3.length && r3.length !== cfg.n3) flags['3.*'] = `AI đọc được ${r3.length} câu Phần 3, đợt chấm khai báo ${cfg.n3} câu`
   for (let i = 0; i < cfg.n3; i++) {
-    const { value, warn } = normalizeShort(r3[i])
+    const { value, warn } = isEnglish(cfg) ? normalizeEssay(r3[i]) : normalizeShort(r3[i])
     answers.p3[i] = value
     if (warn) flags[`3.${i + 1}`] = warn
   }
@@ -362,8 +525,13 @@ export function parseAiRead(raw: any, cfg: PaperConfig, model = ''): ReadResult 
   }
 }
 
-/** Chấp nhận "P1.9", "1.9", "P2.3b", "2.3B", "P3-5"... -> "1.9" / "2.3b" / "3.5" */
+/** Chấp nhận "P1.9", "1.9", "P2.3b", "2.3B", "P3-5"... -> "1.9" / "2.3b" / "3.5"; phiếu Tiếng Anh: "B36" -> "3.1" */
 export function normalizeCellId(s: string): CellId | null {
+  const b = /^\s*b\s*[.\-_ ]?\s*(\d+)\s*$/i.exec(s)
+  if (b) {
+    const n = Number(b[1])
+    return n >= ENGLISH.firstEssay ? `3.${n - ENGLISH.firstEssay + 1}` : `3.${n}`
+  }
   const m = s
     .trim()
     .toLowerCase()
@@ -389,8 +557,7 @@ export function crossCheck(a: ReadResult, b: ReadResult, cfg: PaperConfig): Read
   for (let i = 0; i < cfg.n3; i++) {
     const x = a.answers.p3[i]
     const y = b.answers.p3[i]
-    const same = (!x && !y) || (!!x && !!y && (x === y || paperShortEqual(x, y)))
-    if (!same) flags[`3.${i + 1}`] = `2 lần đọc khác nhau: ${show(x)} / ${show(y)}`
+    if (!p3Same(x, y, cfg)) flags[`3.${i + 1}`] = `2 lần đọc khác nhau: ${show(x)} / ${show(y)}`
   }
   const norm = (x?: string) => (x || '').replace(/\s+/g, '').toUpperCase()
   if (norm(a.maDe) !== norm(b.maDe)) flags['made'] = `Mã đề đọc 2 lần khác nhau: ${a.maDe || 'trống'} / ${b.maDe || 'trống'}`
@@ -412,8 +579,9 @@ export function missingKeyCells(key: PaperAnswers, cfg: PaperConfig): CellId[] {
   return miss
 }
 
-/** Đáp án Phần 3 phải là số thì mới so khớp được theo giá trị */
-export function invalidShortKeys(key: PaperAnswers): CellId[] {
+/** Đáp án Phần 3 phải là số thì mới so khớp được theo giá trị (phiếu Tiếng Anh: đáp án dạng chữ, không kiểm tra) */
+export function invalidShortKeys(key: PaperAnswers, cfg?: PaperConfig): CellId[] {
+  if (cfg && isEnglish(cfg)) return []
   return key.p3
     .map((v, i) => (v && shortValue(v) === null ? `3.${i + 1}` : ''))
     .filter(Boolean)
@@ -441,6 +609,11 @@ export function fitAnswers(a: Partial<PaperAnswers> | null | undefined, cfg: Pap
       out.p2[i][j] = typeof v === 'boolean' ? v : null
     }
   for (let i = 0; i < cfg.n3; i++) out.p3[i] = a?.p3?.[i] ?? null
+  if (out.p3Score)
+    for (let i = 0; i < cfg.n3; i++) {
+      const v = a?.p3Score?.[i]
+      out.p3Score[i] = typeof v === 'number' && Number.isFinite(v) ? v : null
+    }
   return out
 }
 
@@ -474,9 +647,9 @@ export function scorePaper(ans: PaperAnswers, key: PaperAnswers, cfg0: PaperConf
 
   let s3 = 0
   for (let i = 0; i < cfg.n3; i++) {
-    const ok = !!ans.p3[i] && paperShortEqual(ans.p3[i] || '', key.p3[i] || '')
-    correct[`3.${i + 1}`] = ok
-    if (ok) s3 += cfg.p3
+    const pt = p3Point(ans, key, i, cfg)
+    correct[`3.${i + 1}`] = pt.ok
+    s3 += pt.pts
   }
 
   const max = cfg.n1 * cfg.p1 + cfg.n2 * cfg.p2 + cfg.n3 * cfg.p3
@@ -746,6 +919,10 @@ export function answersToText(a: PaperAnswers): string {
   const p1 = a.p1.map((x) => x || '_').join('')
   const p2 = a.p2.map((q) => q.map((x) => tfLabel(x) || '_').join('')).join(' ')
   const p3 = a.p3.map((x) => x || '_').join('; ')
+  if (a.p3Score) {
+    const sc = a.p3Score.map((x) => (typeof x === 'number' ? String(x).replace('.', ',') : '?')).join(' ')
+    return `${p1} | ${p3} | GV chấm: ${sc}`
+  }
   return `${p1} | ${p2} | ${p3}`
 }
 
@@ -794,12 +971,12 @@ export function keyIsComplete(key: PaperAnswers, cfg: PaperConfig): boolean {
 // ======================================================================
 
 export function isBubbleSheet(cfg: PaperConfig): boolean {
-  return cfg.sheet === 'school' || cfg.sheet === 'class' || cfg.sheet === 'grid35'
+  return cfg.sheet === 'school' || cfg.sheet === 'class' || cfg.sheet === 'english'
 }
 
 export function templateFor(cfg: PaperConfig): SheetTemplate {
   if (cfg.sheet === 'school') return schoolTemplate()
-  if (cfg.sheet === 'grid35') return grid35Template()
+  if (cfg.sheet === 'english') return englishTemplate()
   if (isSchoolForm(cfg)) return schoolFormTemplate()
   return classLayout(classCounts(cfg), cfg.paper, cfg.bigBubbles).template
 }
@@ -867,15 +1044,15 @@ function mismatchHint(g: Gray, cfg: PaperConfig): string {
       return false
     }
   }
-  const isGrid35 = () => {
+  const isEnglishImg = () => {
     try {
-      return readBubbles(g, grid35Template(), { n1: 1, n2: 0 }).quality >= 0.8
+      return readBubbles(g, englishTemplate(), { n1: 1, n2: 0 }).quality >= 0.9
     } catch {
       return false
     }
   }
   const SCHOOL = 'PHIẾU CỦA TRƯỜNG (40 – 6 – 8 câu, có 6 ô vuông đen)'
-  const G35 = 'PHIẾU 35 CÂU (chữ A B C D trong ô, không có ô vuông đen)'
+  const ENG = 'PHIẾU TIẾNG ANH (35 trắc nghiệm + 12 tự luận)'
   const go = (name: string) => `Bấm "Đổi loại phiếu" ở đầu trang, chọn ${name}, rồi bấm Đọc lại.`
   const isSchoolFormImg = () => {
     try {
@@ -889,10 +1066,16 @@ function mismatchHint(g: Gray, cfg: PaperConfig): string {
     // đợt chấm dùng phiếu chuẩn dạng trường nhưng ảnh là phiếu khác
     if (isSchool())
       return 'Thấy Phần I, II đúng bố cục phiếu trường nhưng KHÔNG thấy đủ 4 ô vuông đen ở 4 góc ngoài của phiếu chuẩn dạng trường. Nếu là phiếu chuẩn dạng trường do web in: chụp lại lọt trọn từ ô Họ tên / SBD đến hết Phần III. Nếu là phiếu in sẵn của trường: bấm "Đổi loại phiếu" ở đầu trang, chọn phiếu của trường rồi bấm Đọc lại.'
-    if (isGrid35()) return `Ảnh này là ${G35}, nhưng đợt chấm đang dùng mẫu "Phiếu chuẩn dạng trường". ${go('phiếu 35 câu')}`
+    if (isEnglishImg()) return `Ảnh này là ${ENG}, nhưng đợt chấm đang dùng mẫu "Phiếu chuẩn dạng trường". ${go('phiếu Tiếng Anh')}`
     return 'Ảnh không khớp mẫu "Phiếu chuẩn dạng trường": hãy chụp lọt đủ 4 ô vuông đen ở 4 góc khung chấm (trên ô Họ tên và dưới Phần III), thẳng, rõ nét.'
   }
+  if (cfg.sheet === 'english') {
+    if (isSchool()) return `Ảnh này là ${SCHOOL}, nhưng đợt chấm đang chọn phiếu Tiếng Anh. ${go('phiếu của trường')}`
+    if (isSchoolFormImg()) return `Ảnh này là ${SFORM}, nhưng đợt chấm đang chọn phiếu Tiếng Anh. ${go('phiếu tô ô do web tạo')}`
+    return 'Ảnh không khớp PHIẾU TIẾNG ANH của đợt chấm này: hãy dùng đúng phiếu tải từ trang đợt chấm, chụp lọt trọn tờ giấy (thấy đủ 4 ô vuông đen ở 4 góc và 2 ô ở hai mép giấy ngang Phần B), thẳng, rõ nét.'
+  }
   if (cfg.sheet === 'class') {
+    if (isEnglishImg()) return `Ảnh này là ${ENG}, nhưng đợt chấm đang dùng phiếu tô ô theo số câu. ${go('phiếu Tiếng Anh')}`
     if (isSchoolFormImg())
       return `Ảnh này là ${SFORM}, nhưng đợt chấm đang dùng mẫu phiếu web theo số câu. Đổi "Mẫu phiếu" ở đầu trang sang "Phiếu chuẩn dạng trường" rồi bấm Đọc lại.`
     // phiếu web tạo nhưng in theo KHỔ khác (nửa trang / 1 trang / ô lớn) với khổ đợt chấm đang dùng
@@ -930,11 +1113,8 @@ function mismatchHint(g: Gray, cfg: PaperConfig): string {
       }
     }
     if (isSchool()) return `Ảnh này là ${SCHOOL}, nhưng đợt chấm đang chọn "Phiếu tô ô do web tạo". ${go('phiếu của trường')}`
-    if (isGrid35()) return `Ảnh này là ${G35}, nhưng đợt chấm đang chọn "Phiếu tô ô do web tạo". ${go('phiếu 35 câu')}`
   } else if (cfg.sheet === 'school') {
-    if (isGrid35()) return `Ảnh này là ${G35}, nhưng đợt chấm đang chọn phiếu của trường. ${go('phiếu 35 câu')}`
-  } else if (cfg.sheet === 'grid35') {
-    if (isSchool()) return `Ảnh này là ${SCHOOL}, nhưng đợt chấm đang chọn phiếu 35 câu. ${go('phiếu của trường')}`
+    if (isEnglishImg()) return `Ảnh này là ${ENG}, nhưng đợt chấm đang chọn phiếu của trường. ${go('phiếu Tiếng Anh')}`
   }
   return ''
 }
@@ -988,7 +1168,9 @@ function overlayImage(g: Gray, br: BubbleRead, t: SheetTemplate): { overlay: str
             ? `2.${d.row.q}${'abcd'[d.row.sub ?? 0]}`
             : d.row.part === 4
               ? `${d.row.q === 1 ? 'sbd' : 'made'}.${d.row.col ?? 0}`
-              : `3.${d.row.q}`,
+              : d.row.part === 5
+                ? `gv.${d.row.q}`
+                : `3.${d.row.q}`,
       part: d.row.part,
       centers: d.centers.map((p) => ({ x: X(p.x), y: Y(p.y) })),
       r: (d.row.r ?? t.bubbleR) * scale,
@@ -1074,12 +1256,12 @@ interface FieldsRead {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function parseFields(raw: any, n3: number, model: string): FieldsRead {
+function parseFields(raw: any, n3: number, model: string, essay = false): FieldsRead {
   const flags: Record<CellId, string> = {}
   const r3 = asArray(raw?.p3)
   const p3: (string | null)[] = []
   for (let i = 0; i < n3; i++) {
-    const { value, warn } = normalizeShort(r3[i])
+    const { value, warn } = essay ? normalizeEssay(r3[i]) : normalizeShort(r3[i])
     p3.push(value)
     if (warn) flags[`3.${i + 1}`] = warn
   }
@@ -1091,7 +1273,7 @@ function parseFields(raw: any, n3: number, model: string): FieldsRead {
       continue
     }
     const id = normalizeCellId(String(u))
-    if (id && id.startsWith('3.') && !flags[id]) flags[id] = 'AI không chắc (chữ mờ / gạch xoá / lệch ô)'
+    if (id && id.startsWith('3.') && !flags[id]) flags[id] = essay ? 'AI không chắc khi đọc chữ viết tay (chữ mờ / gạch xoá / khó đọc) — đối chiếu ảnh rồi chấm' : 'AI không chắc (chữ mờ / gạch xoá / lệch ô)'
   }
   const str = (v: unknown) => String(v ?? '').trim()
   return {
@@ -1116,15 +1298,26 @@ export async function readBubbleSheet(
   dataUrl: string,
   cfg: PaperConfig,
   doubleCheck: boolean,
+  opts: { essayText?: boolean } = {},
 ): Promise<ReadResult & { checked: boolean }> {
   const t = templateFor(cfg)
+  const eng = isEnglish(cfg)
   // Phần III lưới tô (phiếu lớp mới): máy đọc cùng lúc với Phần I, II — không gửi AI
   const gridP3 = p3Bubble(cfg) && !!t.p3Grid
   const { rgba, w, h } = await loadRgba(dataUrl)
   const g = rgbaToGray(rgba, w, h, 2200)
+  // ảnh xám GIỮ mực đỏ: số phách / điểm thường viết mực đỏ; dấu ✓ ở ô điểm GV (phiếu Tiếng Anh) thường bằng bút đỏ
+  const gc = rgbaToGray(rgba, w, h, 2200, false)
   let br: BubbleRead
   try {
-    br = readBubbles(g, t, { n1: cfg.n1, n2: cfg.n2, n3: gridP3 ? cfg.n3 : 0, ids: isSchoolForm(cfg) })
+    br = readBubbles(g, t, {
+      n1: cfg.n1,
+      n2: cfg.n2,
+      n3: gridP3 ? cfg.n3 : 0,
+      ids: isSchoolForm(cfg) || eng,
+      gv: eng ? cfg.n3 : 0,
+      redGray: eng ? gc : undefined,
+    })
   } catch (e) {
     if (e instanceof OmrError) throw new Error(mismatchHint(g, cfg) || e.message)
     throw e
@@ -1135,7 +1328,7 @@ export async function readBubbleSheet(
   if (gridP3) for (let i = 0; i < cfg.n3; i++) answers.p3[i] = br.p3[i] ?? null
   const flags: Record<CellId, string> = { ...br.flags }
   // Ảnh mờ / chụp lệch góc: độ khớp khung phiếu thấp -> mọi ô đọc được đều kém chắc chắn, bắt giáo viên đối chiếu
-  const okQ = t.kind === 'grid' ? 0.97 : 0.9
+  const okQ = 0.9
   const sk = photoSkew(br.H, t)
   if (br.quality < okQ || sk.persp > 1.35) {
     const why: string[] = []
@@ -1144,11 +1337,10 @@ export async function readBubbleSheet(
     else if (sk.tilt > 25 && sk.tilt < 65) why.push(`nghiêng ${Math.round(sk.tilt)}°`)
     flags['img'] = `Ảnh mờ hoặc chụp lệch góc (${why.join(', ')}) — đối chiếu kĩ các ô trên ảnh, nên chụp lại thẳng và rõ hơn`
   }
-  // ảnh xám GIỮ mực đỏ: số phách / điểm thường viết mực đỏ (ảnh dùng đọc ô tô đã xoá mực đỏ của giáo viên chấm)
-  const gc = rgbaToGray(rgba, w, h, 2200, false)
   const ov = overlayImage(gc, br, t)
-  // AI chỉ đọc Phần III khi Phần III là ô VIẾT TAY (phiếu trường, đợt chấm cũ)
-  const withP3 = !skipsP3(cfg) && cfg.n3 > 0 && !gridP3
+  // AI chỉ đọc Phần III khi Phần III là ô VIẾT TAY (phiếu trường, đợt chấm cũ).
+  // Phiếu Tiếng Anh: AI chỉ đọc chữ viết Phần B khi chấm máy (hoặc khi đọc phiếu ĐÁP ÁN) — chấm tay thì không tốn lượt AI cho Phần B.
+  const withP3 = eng ? essayModeOf(cfg) === 'ai' || !!opts.essayText : !skipsP3(cfg) && cfg.n3 > 0 && !gridP3
   const n3w = withP3 ? cfg.n3 : 0
 
   const img = handwritingImage(gc, br, t, withP3).replace(/^data:image\/\w+;base64,/, '')
@@ -1159,7 +1351,7 @@ export async function readBubbleSheet(
   if (!doubleCheck) {
     try {
       const a = await callOmrRaw({ ...body, modelOffset: 0 })
-      fields = parseFields(a.data, n3w, a.model)
+      fields = parseFields(a.data, n3w, a.model, eng)
     } catch (e) {
       aiError = (e as Error).message
     }
@@ -1168,24 +1360,23 @@ export async function readBubbleSheet(
     const ok = [ra, rb].filter((x): x is PromiseFulfilledResult<{ data: unknown; model: string }> => x.status === 'fulfilled')
     if (!ok.length) aiError = (ra as PromiseRejectedResult).reason?.message || 'AI lỗi'
     else {
-      const a = parseFields(ok[0].value.data, n3w, ok[0].value.model)
+      const a = parseFields(ok[0].value.data, n3w, ok[0].value.model, eng)
       fields = a
       if (ok.length === 2 && ok[0].value.model !== ok[1].value.model) {
-        const b = parseFields(ok[1].value.data, n3w, ok[1].value.model)
+        const b = parseFields(ok[1].value.data, n3w, ok[1].value.model, eng)
         checked = true
         fields = { ...a, model: `${a.model} + ${b.model}`, flags: { ...b.flags, ...a.flags } }
         const show = (v: string | null) => v || 'trống'
         for (let i = 0; i < n3w; i++) {
           const x = a.p3[i],
             y = b.p3[i]
-          const same = (!x && !y) || (!!x && !!y && (x === y || paperShortEqual(x, y)))
-          if (!same) fields.flags[`3.${i + 1}`] = `2 lần đọc khác nhau: ${show(x)} / ${show(y)}`
+          if (!p3Same(x, y, cfg)) fields.flags[`3.${i + 1}`] = `2 lần đọc khác nhau: ${show(x)} / ${show(y)}`
         }
         const n = (s: string) => s.replace(/\s+/g, '').toUpperCase()
         if (n(a.maDe) !== n(b.maDe)) fields.flags['made'] = `Mã đề đọc 2 lần khác nhau: ${show(a.maDe)} / ${show(b.maDe)}`
-        if ((cfg.sheet === 'school' || cfg.sheet === 'grid35') && (normMaPhach(a.maPhach) !== normMaPhach(b.maPhach) || normSoPhach(a.soPhach) !== normSoPhach(b.soPhach)))
+        if ((cfg.sheet === 'school' || eng) && (normMaPhach(a.maPhach) !== normMaPhach(b.maPhach) || normSoPhach(a.soPhach) !== normSoPhach(b.soPhach)))
           fields.flags['phach'] = `Phách đọc 2 lần khác nhau: ${a.maPhach || '?'} / ${a.soPhach || '?'} và ${b.maPhach || '?'} / ${b.soPhach || '?'}`
-        if (cfg.sheet === 'class' && stripVN(a.name) !== stripVN(b.name))
+        if ((cfg.sheet === 'class' || eng) && stripVN(a.name) !== stripVN(b.name))
           fields.flags['name'] = `Họ tên đọc 2 lần khác nhau: ${a.name || 'trống'} / ${b.name || 'trống'}`
       }
     }
@@ -1209,10 +1400,29 @@ export async function readBubbleSheet(
     if (br.ids.sbd) sttIds = String(Number(br.ids.sbd))
     else if (br.ids.notes.sbd) flags['name'] = flags['name'] ? `${flags['name']}; ${br.ids.notes.sbd}` : br.ids.notes.sbd
   }
-  if (!fields) {
-    const done = gridP3 ? 'Phần I, II, III (ô tô)' : cfg.n2 ? 'Phần I, II' : 'Phần trắc nghiệm'
-    flags['ai'] = `Chưa đọc được phần viết tay (mã đề${cfg.sheet === 'class' ? ', họ tên' : ', phách'}${withP3 ? ', Phần III' : ''}): ${aiError.replace(/\.+$/, '')}. ${done} vẫn đã đọc xong — cô nhập tay phần còn lại hoặc bấm Đọc lại sau.`
+  // Phiếu Tiếng Anh: ô điểm GV (dấu ✓ / tô vào ô Đ hoặc S) -> điểm từng câu Phần B; giáo viên chấm luôn được ưu tiên hơn AI
+  let p3Score: (number | null)[] | undefined
+  if (eng) {
+    const manual = essayModeOf(cfg) === 'manual'
+    p3Score = Array.from({ length: cfg.n3 }, () => null)
+    for (let i = 0; i < cfg.n3; i++) {
+      const v = br.gv?.value[i] ?? null
+      const note = br.gv?.notes[i] || ''
+      const blank = br.gv?.blank[i] ?? true
+      const id = `3.${i + 1}`
+      if (v !== null) p3Score[i] = v ? cfg.p3 : 0
+      if (note && !blank) flags[id] = `Ô điểm GV câu ${p3No(cfg, i)}: ${note}`
+      else if (v === null && manual && !opts.essayText) flags[id] = flags[id] || `Câu ${p3No(cfg, i)}: giáo viên chưa đánh dấu ô Đ/S — chấm trên ảnh cắt bên dưới`
+      // giáo viên đã chấm câu này trên giấy -> không cần rà chữ AI đọc
+      if (v !== null && !note && flags[id] && !manual) delete flags[id]
+    }
   }
+  if (!fields) {
+    const done = eng ? 'Phần A (ô tô), SBD, mã đề, ô điểm GV' : gridP3 ? 'Phần I, II, III (ô tô)' : cfg.n2 ? 'Phần I, II' : 'Phần trắc nghiệm'
+    const what = eng ? `họ tên, mã phách${withP3 ? ', chữ viết Phần B' : ''}` : `mã đề${cfg.sheet === 'class' ? ', họ tên' : ', phách'}${withP3 ? ', Phần III' : ''}`
+    flags['ai'] = `Chưa đọc được phần viết tay (${what}): ${aiError.replace(/\.+$/, '')}. ${done} vẫn đã đọc xong — cô nhập tay phần còn lại hoặc bấm Đọc lại sau.`
+  }
+  if (p3Score && !opts.essayText) answers.p3Score = p3Score
   return {
     name: fields?.name || '',
     classLabel: fields?.classLabel || '',
@@ -1224,7 +1434,14 @@ export async function readBubbleSheet(
     answers,
     flags,
     note: fields?.note || '',
-    model: (gridP3 ? 'Ô tô (cả Phần III): xử lý ảnh' : br.ids ? 'Ô tô (cả SBD, mã đề): xử lý ảnh' : 'Ô tô: xử lý ảnh') + (fields ? ` · Chữ viết: ${fields.model}` : ''),
+    model:
+      (eng
+        ? 'Ô tô (Phần A, SBD, mã đề, ô điểm GV): xử lý ảnh'
+        : gridP3
+          ? 'Ô tô (cả Phần III): xử lý ảnh'
+          : br.ids
+            ? 'Ô tô (cả SBD, mã đề): xử lý ảnh'
+            : 'Ô tô: xử lý ảnh') + (fields ? ` · Chữ viết: ${fields.model}` : ''),
     overlay: ov.overlay,
     overlayBase: ov.base,
     overlayGeo: ov.geo,
@@ -1355,7 +1572,7 @@ function mergeKeyItems(list: KeyTableItem[], cfg: PaperConfig): KeyTableItem[] {
       }
     for (let i = 0; i < cfg.n3; i++) {
       if (!a.p3[i]) a.p3[i] = b.p3[i]
-      else if (b.p3[i] && !paperShortEqual(a.p3[i]!, b.p3[i]!)) cur.flags[`3.${i + 1}`] = `Hai chỗ trong file ghi khác nhau: ${a.p3[i]} / ${b.p3[i]}`
+      else if (b.p3[i] && !p3Same(a.p3[i], b.p3[i], cfg)) cur.flags[`3.${i + 1}`] = `Hai chỗ trong file ghi khác nhau: ${a.p3[i]} / ${b.p3[i]}`
     }
     Object.assign(cur.flags, it.flags)
   }
@@ -1431,7 +1648,7 @@ export async function readKeyTable(pagesIn: (string | KeyPage)[], cfg: PaperConf
     if (size() > MAX_BODY) imgs = (await Promise.all(pages.map((p) => shrinkJpeg(p.img, 1700, 0.75)))).map(strip64)
     if (size() <= MAX_BODY) {
       try {
-        const A = await readKeyOnce({ images: imgs, texts, mode: 'keytable', n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg)
+        const A = await readKeyOnce({ images: imgs, texts, mode: 'keytable', kind: cfg.sheet, n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg)
         if (A.length) {
           for (const a of A) a.sources = pages.map((p) => p.img)
           return finalize(A)
@@ -1445,7 +1662,7 @@ export async function readKeyTable(pagesIn: (string | KeyPage)[], cfg: PaperConf
   for (let p = 0; p < pages.length; p++) {
     onProgress?.(p + 1)
     try {
-      const A = await readKeyOnce({ image: strip64(pages[p].img), text: texts[p], mode: 'keytable', n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg)
+      const A = await readKeyOnce({ image: strip64(pages[p].img), text: texts[p], mode: 'keytable', kind: cfg.sheet, n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg)
       for (const a of A) {
         a.sources = [pages[p].img]
         // trang không ghi mã đề (bảng bị ngắt trang) -> không tự ghép, bắt giáo viên rà

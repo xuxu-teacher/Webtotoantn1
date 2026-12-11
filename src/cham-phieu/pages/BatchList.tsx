@@ -2,9 +2,9 @@ import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../auth'
-import { DEFAULT_CONFIG, PaperConfig, SCHOOL_FORM_LIMITS, SheetKind, isSchoolForm } from '../utils/omr'
-import { GRID35_LIMITS, P1_FRAME_STD, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
-import { downloadSheetDocx, downloadSheetPdf, openPrintSheets, sheetPreviewSvg } from '../utils/printSheets'
+import { DEFAULT_CONFIG, ENGLISH_CONFIG, PaperConfig, SCHOOL_FORM_LIMITS, SheetKind, essayModeOf, isEnglish, isRetiredSheet, isSchoolForm } from '../utils/omr'
+import { P1_FRAME_STD, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
+import { downloadSheetDocx, downloadSheetPdf, isPrintable, openPrintSheets, sheetPreviewSvg } from '../utils/printSheets'
 import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFields'
 import type { SheetHeader } from '../utils/schoolForm'
 
@@ -24,7 +24,12 @@ interface ClassLite {
 const SHEETS: [SheetKind, string, string, string][] = [
   ['class', '📝', 'Phiếu tô ô do web tạo', 'Bài kiểm tra tại lớp: đúng số câu của đề, có Họ tên – STT – Lớp – Mã đề. Tải / in phiếu ngay bên dưới.'],
   ['school', '🏫', 'Phiếu của trường (đã cắt phách)', 'Phiếu in sẵn 40 – 6 – 8 câu của trường; nhận diện bài bằng Mã phách + Số phách.'],
-  ['grid35', '🔤', 'Phiếu 35 câu (chữ A B C D trong ô)', 'Phiếu in sẵn 35 câu, 4 cột, không có ô vuông đen; có Mã đề thi + Mã phách. Chỉ chấm trắc nghiệm.'],
+  [
+    'english',
+    '🇬🇧',
+    'Phiếu Tiếng Anh (35 Trắc nghiệm + 12 Tự luận)',
+    'Chuyên biệt cho đề Tiếng Anh (7đ Trắc nghiệm + 3đ Tự luận). Hỗ trợ chấm tự luận linh hoạt (chấm tay hoặc chấm máy).',
+  ],
 ]
 
 const sheetLabel = (c: PaperConfig) =>
@@ -32,9 +37,11 @@ const sheetLabel = (c: PaperConfig) =>
     ? c.parts === 'p12'
       ? 'Trường · P1+P2'
       : 'Trường (phách)'
-    : c.sheet === 'grid35'
-      ? '35 câu (phách)'
-      : c.sheet === 'class'
+    : c.sheet === 'english'
+      ? `Tiếng Anh · ${essayModeOf(c) === 'ai' ? 'TL chấm máy' : 'TL chấm tay'}`
+      : isRetiredSheet(c)
+        ? '35 câu (ngừng hỗ trợ)'
+        : c.sheet === 'class'
         ? isSchoolForm(c)
           ? 'Web tạo · chuẩn dạng trường'
           : c.paper === 'A5'
@@ -49,7 +56,9 @@ function finalConfig(cfg: PaperConfig): PaperConfig {
     // phiếu trường in sẵn: Phần III vẫn là dòng viết tay (AI đọc) — không dùng lưới tô
     return { ...cfg, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: p12 ? 'p12' : 'all', n3: p12 ? 0 : cfg.n3, p3Mode: undefined, form: undefined, p1Frame: undefined }
   }
-  if (cfg.sheet === 'grid35') return { ...cfg, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: undefined, p3Mode: undefined, form: undefined, p1Frame: undefined }
+  // phiếu Tiếng Anh: cấu trúc cố định 35 × 0,2 + 12 × 0,25; chỉ giữ cách chấm Phần B và cách nhận diện bài
+  if (cfg.sheet === 'english')
+    return { ...ENGLISH_CONFIG, essayMode: essayModeOf(cfg), identity: cfg.identity === 'name' ? 'name' : 'phach' }
   // phiếu chuẩn dạng trường do web tạo: 1 trang A4, bố cục cố định 40 – 6 – 8, Phần III ô viết đáp số (AI đọc như phiếu trường)
   if (cfg.sheet === 'class' && cfg.form === 'school')
     return { ...cfg, sheet: 'class', form: 'school', identity: 'name', paper: 'A4', bigBubbles: undefined, parts: undefined, p3Mode: 'write', p1Frame: undefined }
@@ -134,10 +143,16 @@ export default function TeacherPaperGrading() {
   const sForm = isSchoolForm(fin)
   const p3Grid = cfg.sheet === 'class' && !sForm && fin.n3 > 0
   const countsOk = [fin.n1, fin.n2, fin.n3].every((v) => Number.isInteger(v) && v >= 0) && fin.n1 <= 50 && fin.n2 <= 10 && fin.n3 <= 20
+  const eng = isEnglish(fin)
   const preview = useMemo(
-    () => (cfg.sheet === 'class' && (sForm || (countsOk && fin.n1 + fin.n2 + fin.n3 > 0)) ? sheetPreviewSvg(fin, title, header) : ''),
+    () =>
+      eng
+        ? sheetPreviewSvg(fin, title)
+        : cfg.sheet === 'class' && (sForm || (countsOk && fin.n1 + fin.n2 + fin.n3 > 0))
+          ? sheetPreviewSvg(fin, title, header)
+          : '',
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cfg.sheet, sForm, fin.n1, fin.n2, fin.n3, fin.paper, fin.bigBubbles, fin.p3Mode, fin.p1Frame, countsOk, sForm ? title : '', sForm ? JSON.stringify(header) : ''],
+    [eng, cfg.sheet, sForm, fin.n1, fin.n2, fin.n3, fin.paper, fin.bigBubbles, fin.p3Mode, fin.p1Frame, countsOk, sForm ? title : '', sForm ? JSON.stringify(header) : ''],
   )
 
   function validate(): string {
@@ -149,9 +164,8 @@ export default function TeacherPaperGrading() {
       const L = SCHOOL_LIMITS
       if (fin.n1 > L.n1 || fin.n2 > L.n2 || fin.n3 > L.n3)
         return `Phiếu của trường có tối đa ${L.n1} câu Phần I, ${L.n2} câu Phần II, ${L.n3} câu Phần III.`
-    } else if (cfg.sheet === 'grid35') {
-      if (cfg.n1 > GRID35_LIMITS.n1 || cfg.n2 || cfg.n3)
-        return `Phiếu 35 câu chỉ có phần trắc nghiệm A–D: tối đa ${GRID35_LIMITS.n1} câu Phần 1, Phần 2 và Phần 3 phải bằng 0.`
+    } else if (cfg.sheet === 'english') {
+      return '' // cấu trúc cố định 35 + 12 câu, thang 10
     } else if (sForm) {
       const L = SCHOOL_FORM_LIMITS
       if (fin.n1 > L.n1 || fin.n2 > L.n2 || fin.n3 > L.n3)
@@ -237,9 +251,12 @@ export default function TeacherPaperGrading() {
     setCfg((c) =>
       k === 'school'
         ? { ...c, sheet: k, n1: Math.min(c.n1, SCHOOL_LIMITS.n1), n2: Math.min(c.n2, SCHOOL_LIMITS.n2), n3: Math.min(c.n3, SCHOOL_LIMITS.n3) }
-        : k === 'grid35'
-          ? { ...c, sheet: k, n1: GRID35_LIMITS.n1, n2: 0, n3: 0, p1: 0.2 }
-          : { ...c, sheet: k, n2: c.sheet === 'grid35' ? DEFAULT_CONFIG.n2 : c.n2, n3: c.sheet === 'grid35' ? DEFAULT_CONFIG.n3 : c.n3 },
+        : k === 'english'
+          ? { ...c, ...ENGLISH_CONFIG, essayMode: c.essayMode || 'manual', identity: 'phach' }
+          : c.sheet === 'english'
+            ? // rời phiếu Tiếng Anh: trả cấu trúc + thang điểm về mặc định
+              { ...c, sheet: k, n1: DEFAULT_CONFIG.n1, n2: DEFAULT_CONFIG.n2, n3: DEFAULT_CONFIG.n3, p1: DEFAULT_CONFIG.p1, p2: DEFAULT_CONFIG.p2, p3: DEFAULT_CONFIG.p3, essayMode: undefined }
+            : { ...c, sheet: k },
     )
 
   return (
@@ -292,7 +309,7 @@ export default function TeacherPaperGrading() {
         {/* BƯỚC 2 */}
         <div className="section">
           <div className="section-title">
-            <span className="num">2</span> Loại phiếu {cfg.sheet === 'class' ? '& khổ giấy' : cfg.sheet === 'school' ? '& phạm vi chấm' : ''}
+            <span className="num">2</span> Loại phiếu {cfg.sheet === 'class' ? '& khổ giấy' : cfg.sheet === 'school' ? '& phạm vi chấm' : eng ? '& cách chấm tự luận' : ''}
           </div>
           <div className="choice-grid">
             {SHEETS.map(([k, ico, label, desc]) => (
@@ -423,6 +440,72 @@ export default function TeacherPaperGrading() {
             </div>
           )}
 
+          {eng && (
+            <div className="print-box">
+              <div>
+                <p className="p3-note" style={{ marginTop: 0 }}>
+                  <b>Cấu trúc phiếu:</b> Họ và tên, Lớp, Mã phách (viết) · Số báo danh + Mã đề 3 chữ số (ghi và tô) ·{' '}
+                  <b>Phần A</b> câu 1–35 tô A/B/C/D (0,2đ/câu = 7đ) · <b>Phần B</b> câu 36–39 Word form (ô điền từ), câu 40–47 Sentence
+                  transformation (2 dòng kẻ), 0,25đ/câu = 3đ. Tổng 10 điểm.
+                </p>
+                <label>Chấm Phần B (tự luận)</label>
+                <div className="choice-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+                  <label className={`choice mini ${essayModeOf(cfg) === 'manual' ? 'on' : ''}`}>
+                    <input type="radio" name="essay" checked={essayModeOf(cfg) === 'manual'} onChange={() => setCfg((c) => ({ ...c, essayMode: 'manual' }))} />
+                    <span className="ico">🖍</span>
+                    <span>
+                      <span className="t">Chấm tay</span>
+                      <span className="d">
+                        Cô đánh dấu ✓ (hoặc tô) vào ô Đ / S ở cột "GV chấm" trên phiếu, bút đỏ hay bút đen — máy quét tự cộng với điểm trắc nghiệm; hoặc bấm chấm trên ảnh cắt
+                        từng câu ngay trên màn hình. Không tốn lượt AI cho Phần B.
+                      </span>
+                    </span>
+                    <span className="tick">✓</span>
+                  </label>
+                  <label className={`choice mini ${essayModeOf(cfg) === 'ai' ? 'on' : ''}`}>
+                    <input type="radio" name="essay" checked={essayModeOf(cfg) === 'ai'} onChange={() => setCfg((c) => ({ ...c, essayMode: 'ai' }))} />
+                    <span className="ico">🤖</span>
+                    <span>
+                      <span className="t">Chấm máy (AI/OCR)</span>
+                      <span className="d">
+                        AI đọc chữ viết câu 36–47, so đáp án và đề xuất điểm; câu chữ mờ / khó đọc tô vàng để cô duyệt. Ô Đ/S cô tô trên giấy
+                        (nếu có) vẫn được ưu tiên.
+                      </span>
+                    </span>
+                    <span className="tick">✓</span>
+                  </label>
+                </div>
+                <p className="small muted" style={{ margin: '0 0 8px' }}>Đổi qua lại 2 chế độ bất cứ lúc nào ở trang đợt chấm — các phiếu đã lưu được chấm lại ngay.</p>
+                <label>Nhận diện bài làm</label>
+                <div className="seg small" style={{ marginBottom: 10 }}>
+                  <button type="button" className={fin.identity === 'phach' ? 'on' : ''} onClick={() => setCfg((c) => ({ ...c, identity: 'phach' }))}>
+                    Mã phách (bài cắt phách)
+                  </button>
+                  <button type="button" className={fin.identity === 'name' ? 'on' : ''} onClick={() => setCfg((c) => ({ ...c, identity: 'name' }))}>
+                    Họ tên (khớp danh sách lớp)
+                  </button>
+                </div>
+                <div className="toolbar">
+                  <button type="button" className="btn accent" disabled={!!pdfBusy} onClick={() => pdf(fin, title, 'new')}>
+                    <span className="ico">⬇</span> {pdfBusy === 'new' ? 'Đang tạo PDF…' : 'Tải phiếu (PDF)'}
+                  </button>
+                  <button type="button" className="btn secondary" disabled={!!pdfBusy} onClick={() => word(fin, title, 'new-docx')}>
+                    <span className="ico">📝</span> {pdfBusy === 'new-docx' ? 'Đang tạo Word…' : 'Tải phiếu (Word .docx)'}
+                  </button>
+                  <button type="button" className="btn secondary" onClick={() => openPrintSheets(fin, title || 'Phiếu trả lời')}>
+                    <span className="ico">🖨</span> In phiếu
+                  </button>
+                </div>
+              </div>
+              <div className="sheet-preview">
+                <p className="small muted" style={{ margin: '0 0 6px', textAlign: 'center' }}>
+                  Xem trước
+                </p>
+                <div className="paper a4" dangerouslySetInnerHTML={{ __html: preview }} />
+              </div>
+            </div>
+          )}
+
           {cfg.sheet === 'school' && (
             <>
               <label>Phạm vi chấm</label>
@@ -457,8 +540,8 @@ export default function TeacherPaperGrading() {
           </div>
           <div className="field-grid">
             <div>
-              <label>Phần I – số câu chấm</label>
-              <input type="number" min={0} value={cfg.n1} onChange={(e) => num('n1', e.target.value)} />
+              <label>{eng ? 'Phần A – số câu (cố định)' : 'Phần I – số câu chấm'}</label>
+              <input type="number" min={0} value={cfg.n1} disabled={eng} onChange={(e) => num('n1', e.target.value)} />
               {cfg.sheet === 'class' && !sForm && (
                 <div className="chips">
                   {[12, 18, 20, 24, 28, 35, 40].map((n) => (
@@ -470,26 +553,26 @@ export default function TeacherPaperGrading() {
               )}
             </div>
             <div>
-              <label>Phần I – điểm/câu</label>
-              <input type="number" step="0.05" min={0} value={cfg.p1} onChange={(e) => num('p1', e.target.value)} />
+              <label>{eng ? 'Phần A – điểm/câu' : 'Phần I – điểm/câu'}</label>
+              <input type="number" step="0.05" min={0} value={cfg.p1} disabled={eng} onChange={(e) => num('p1', e.target.value)} />
             </div>
             <div>
               <label>Phần II – số câu</label>
-              <input type="number" min={0} value={cfg.n2} disabled={cfg.sheet === 'grid35'} onChange={(e) => num('n2', e.target.value)} />
+              <input type="number" min={0} value={cfg.n2} disabled={eng} onChange={(e) => num('n2', e.target.value)} />
             </div>
             <div>
               <label>Phần II – điểm/câu</label>
-              <input type="number" step="0.05" min={0} value={cfg.p2} disabled={cfg.sheet === 'grid35'} onChange={(e) => num('p2', e.target.value)} />
+              <input type="number" step="0.05" min={0} value={cfg.p2} disabled={eng} onChange={(e) => num('p2', e.target.value)} />
             </div>
             {!p12 ? (
               <>
                 <div>
-                  <label>Phần III – số câu</label>
-                  <input type="number" min={0} value={cfg.n3} disabled={cfg.sheet === 'grid35'} onChange={(e) => num('n3', e.target.value)} />
+                  <label>{eng ? 'Phần B (tự luận) – số câu' : 'Phần III – số câu'}</label>
+                  <input type="number" min={0} value={cfg.n3} disabled={eng} onChange={(e) => num('n3', e.target.value)} />
                 </div>
                 <div>
-                  <label>Phần III – điểm/câu</label>
-                  <input type="number" step="0.05" min={0} value={cfg.p3} disabled={cfg.sheet === 'grid35'} onChange={(e) => num('p3', e.target.value)} />
+                  <label>{eng ? 'Phần B – điểm/câu' : 'Phần III – điểm/câu'}</label>
+                  <input type="number" step="0.05" min={0} value={cfg.p3} disabled={eng} onChange={(e) => num('p3', e.target.value)} />
                 </div>
               </>
             ) : (
@@ -498,7 +581,7 @@ export default function TeacherPaperGrading() {
               </div>
             )}
           </div>
-          {cfg.n2 > 0 && cfg.sheet !== 'grid35' && (
+          {cfg.n2 > 0 && !eng && (
             <>
               <label>Cách tính điểm Phần II</label>
               <select value={cfg.tfMethod} onChange={(e) => setCfg((c) => ({ ...c, tfMethod: e.target.value as PaperConfig['tfMethod'] }))}>
@@ -563,7 +646,7 @@ export default function TeacherPaperGrading() {
                     </td>
                     <td className="hide-sm">{new Date(b.created_at).toLocaleDateString('vi-VN')}</td>
                     <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
-                      {b.config.sheet === 'class' && (
+                      {isPrintable(b.config) && (
                         <button
                           className="btn ghost sm"
                           title="Tải mẫu phiếu (PDF)"

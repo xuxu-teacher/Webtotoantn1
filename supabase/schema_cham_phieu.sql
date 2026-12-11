@@ -88,9 +88,12 @@ create table if not exists paper_batches (
   teacher_id uuid not null default auth.uid() references teachers(id) on delete cascade,
   class_id uuid references classes(id) on delete set null,
   title text not null,
-  config jsonb not null,          -- { n1, n2, n3, p1, p2, p3, tfMethod, sheet: 'school'|'class'|'grid35', identity: 'phach'|'name',
+  config jsonb not null,          -- { n1, n2, n3, p1, p2, p3, tfMethod, sheet: 'school'|'class'|'english', identity: 'phach'|'name',
                                   --   paper: 'A4'|'A5' (khổ phiếu web tạo), bigBubbles: true (1 trang A4 ô lớn),
-                                  --   parts: 'p12'|'all' (phiếu trường: chỉ chấm Phần I + II / cả 3 phần) }
+                                  --   parts: 'p12'|'all' (phiếu trường: chỉ chấm Phần I + II / cả 3 phần),
+                                  --   essayMode: 'manual'|'ai' (phiếu Tiếng Anh: chấm tay / chấm máy Phần B tự luận) }
+                                  --   ('grid35' = mẫu phiếu 35 câu cũ đã gỡ: đợt chấm cũ chỉ còn xem kết quả)
+                                  -- answers (paper_sheets) của phiếu Tiếng Anh có thêm p3Score: điểm GV chấm từng câu tự luận
   created_at timestamptz default now()
 );
 

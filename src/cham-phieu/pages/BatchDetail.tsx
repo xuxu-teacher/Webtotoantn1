@@ -46,10 +46,19 @@ import {
   shrinkJpeg,
   stripVN,
   tfLabel,
+  DEFAULT_CONFIG,
+  ENGLISH_CONFIG,
+  essayModeOf,
+  isEnglish,
+  isRetiredSheet,
+  p3No,
+  partNames,
+  ungradedEssays,
 } from '../utils/omr'
-import { downloadSheetDocx, downloadSheetPdf, openPrintSheets } from '../utils/printSheets'
+import { downloadSheetDocx, downloadSheetPdf, isPrintable, openPrintSheets } from '../utils/printSheets'
 import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFields'
-import { GRID35_LIMITS, P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
+import EssayGrader from '../components/EssayGrader'
+import { P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
 import { renderGradedOverlay } from '../utils/overlay'
 import GradedImage from '../components/GradedImage'
 import ResultSummary from '../components/ResultSummary'
@@ -179,19 +188,24 @@ function vnNameCompare(a: string, b: string) {
   return la.localeCompare(lb, 'vi') || a.localeCompare(b, 'vi')
 }
 
-/** Ô khác nhau giữa AI đọc và kết quả cuối (để ghi nhận giáo viên đã sửa tay) */
-function diffCells(a: PaperAnswers, b: PaperAnswers, cfg: PaperConfig): CellId[] {
+/**
+ * Ô khác nhau giữa AI đọc và kết quả cuối (để ghi nhận giáo viên đã sửa tay).
+ * withScores: tính cả điểm giáo viên chấm câu tự luận (phiếu Tiếng Anh) — chấm điểm là việc bình thường, không phải "sửa ô",
+ * nên chỉ dùng để gỡ ô tô vàng, không ghi vào danh sách ô sửa tay.
+ */
+function diffCells(a: PaperAnswers, b: PaperAnswers, cfg: PaperConfig, withScores = false): CellId[] {
   const out: CellId[] = []
   for (let i = 0; i < cfg.n1; i++) if ((a.p1[i] || null) !== (b.p1[i] || null)) out.push(`1.${i + 1}`)
   for (let i = 0; i < cfg.n2; i++)
     for (let j = 0; j < 4; j++) if ((a.p2[i]?.[j] ?? null) !== (b.p2[i]?.[j] ?? null)) out.push(`2.${i + 1}${TF_KEYS[j]}`)
-  for (let i = 0; i < cfg.n3; i++) if ((a.p3[i] || null) !== (b.p3[i] || null)) out.push(`3.${i + 1}`)
+  for (let i = 0; i < cfg.n3; i++)
+    if ((a.p3[i] || null) !== (b.p3[i] || null) || (withScores && (a.p3Score?.[i] ?? null) !== (b.p3Score?.[i] ?? null))) out.push(`3.${i + 1}`)
   return out
 }
 
-/** Bỏ đánh dấu ở những ô vừa được giáo viên sửa */
+/** Bỏ đánh dấu ở những ô vừa được giáo viên sửa (kể cả câu tự luận vừa được chấm điểm) */
 function clearChangedFlags(prev: PaperAnswers, next: PaperAnswers, flags: Record<CellId, string>, cfg: PaperConfig) {
-  const changed = diffCells(prev, next, cfg)
+  const changed = diffCells(prev, next, cfg, true)
   if (!changed.length) return flags
   const f = { ...flags }
   for (const id of changed) delete f[id]
@@ -204,6 +218,8 @@ function clearChangedFlags(prev: PaperAnswers, next: PaperAnswers, flags: Record
 function exportBatchExcel(batch: Batch, cfg: PaperConfig, keys: KeyRow[], sheets: SheetRow[], roster: StudentLite[]) {
   const phach = cfg.identity === 'phach'
   const hasP3 = cfg.n3 > 0
+  const eng = isEnglish(cfg)
+  const names = partNames(cfg)
   const sorted = [...sheets].sort((a, b) =>
     phach
       ? normMaPhach(a.ma_phach).localeCompare(normMaPhach(b.ma_phach), 'vi', { numeric: true }) ||
@@ -212,14 +228,19 @@ function exportBatchExcel(batch: Batch, cfg: PaperConfig, keys: KeyRow[], sheets
   )
   const missing = phach ? [] : roster.filter((s) => !sheets.some((x) => x.student_id === s.id))
   const qCols: string[] = []
-  for (let i = 1; i <= cfg.n1; i++) qCols.push(`P1.C${i}`)
+  const p1Col = (i: number) => (eng ? `C${i}` : `P1.C${i}`)
+  const p3Col = (i: number) => (eng ? `C${p3No(cfg, i - 1)}` : `P3.C${i}`)
+  for (let i = 1; i <= cfg.n1; i++) qCols.push(p1Col(i))
   for (let i = 1; i <= cfg.n2; i++) TF_KEYS.forEach((k) => qCols.push(`P2.C${i}${k}`))
-  for (let i = 1; i <= cfg.n3; i++) qCols.push(`P3.C${i}`)
+  for (let i = 1; i <= cfg.n3; i++) qCols.push(p3Col(i))
+  // phiếu Tiếng Anh: thêm cột điểm giáo viên chấm từng câu tự luận
+  if (eng) for (let i = 1; i <= cfg.n3; i++) qCols.push(`Điểm GV C${p3No(cfg, i - 1)}`)
 
-  const flat = (a: PaperAnswers): string[] => [
+  const flat = (a: PaperAnswers): (string | number)[] => [
     ...a.p1.map((x) => x || ''),
     ...a.p2.flatMap((q) => q.map((x) => tfLabel(x))),
     ...a.p3.map((x) => x || ''),
+    ...(eng ? Array.from({ length: cfg.n3 }, (_, i) => (typeof a.p3Score?.[i] === 'number' ? (a.p3Score[i] as number) : '')) : []),
   ]
 
   // Sheet 1: kết quả
@@ -229,9 +250,9 @@ function exportBatchExcel(batch: Batch, cfg: PaperConfig, keys: KeyRow[], sheets
     'Họ và tên',
     phach ? 'Lớp' : 'Lớp (phiếu ghi)',
     'Mã đề',
-    'Điểm P1',
-    'Điểm P2',
-    ...(hasP3 ? ['Điểm P3'] : []),
+    eng ? `Điểm ${names.p1}` : 'Điểm P1',
+    ...(eng ? [] : ['Điểm P2']),
+    ...(hasP3 ? [eng ? `Điểm ${names.p3}` : 'Điểm P3'] : []),
     'Tổng điểm',
     'Số câu đúng',
     'Số ô sửa tay',
@@ -248,7 +269,7 @@ function exportBatchExcel(batch: Batch, cfg: PaperConfig, keys: KeyRow[], sheets
       s.class_label || '',
       s.ma_de,
       s.part_scores.p1,
-      s.part_scores.p2,
+      ...(eng ? [] : [s.part_scores.p2]),
       ...(hasP3 ? [s.part_scores.p3] : []),
       s.score,
       nRight,
@@ -266,8 +287,9 @@ function exportBatchExcel(batch: Batch, cfg: PaperConfig, keys: KeyRow[], sheets
   ws1['!cols'] = head.slice(0, head.length - qCols.length).map((h) => ({ wch: h === 'Họ và tên' ? 26 : Math.max(8, h.length + 2) }))
 
   // Sheet 2: đáp án
-  const keyRows: string[][] = [['Mã đề', ...qCols]]
-  keys.forEach((k) => keyRows.push([k.ma_de, ...flat(k.answers)]))
+  const keyCols = eng ? qCols.filter((c) => !c.startsWith('Điểm GV')) : qCols
+  const keyRows: (string | number)[][] = [['Mã đề', ...keyCols]]
+  keys.forEach((k) => keyRows.push([k.ma_de, ...flat(k.answers).slice(0, keyCols.length)]))
   const ws2 = XLSX.utils.aoa_to_sheet(keyRows)
 
   // Sheet 3: tỉ lệ đúng từng câu theo mã đề
@@ -277,9 +299,9 @@ function exportBatchExcel(batch: Batch, cfg: PaperConfig, keys: KeyRow[], sheets
     if (!group.length) continue
     const results = group.map((s) => scorePaper(s.answers, k.answers, cfg).correct)
     const ids: [string, CellId][] = []
-    for (let i = 1; i <= cfg.n1; i++) ids.push([`P1.C${i}`, `1.${i}`])
+    for (let i = 1; i <= cfg.n1; i++) ids.push([p1Col(i), `1.${i}`])
     for (let i = 1; i <= cfg.n2; i++) TF_KEYS.forEach((t) => ids.push([`P2.C${i}${t}`, `2.${i}${t}`]))
-    for (let i = 1; i <= cfg.n3; i++) ids.push([`P3.C${i}`, `3.${i}`])
+    for (let i = 1; i <= cfg.n3; i++) ids.push([p3Col(i), `3.${i}`])
     for (const [label, id] of ids) {
       const ok = results.filter((r) => r[id]).length
       statRows.push([k.ma_de, label, group.length, ok, Math.round((ok / group.length) * 1000) / 10])
@@ -406,9 +428,34 @@ export default function TeacherPaperGradingDetail() {
     if (!batch || !cfg || m === cfg.tfMethod) return
     const label = m === 'ministry_partial' ? 'thang Bộ GDĐT' : 'chia đều'
     if (sheets.length && !confirm(`Đổi Phần 2 sang ${label} và chấm lại ${sheets.length} phiếu đã lưu?`)) return
+    await rescoreWith({ ...cfg, tfMethod: m }, `Đã đổi sang ${label}`)
+  }
+
+  /**
+   * Phiếu Tiếng Anh: đổi chế độ chấm Phần B (chấm tay <-> chấm máy) và chấm lại các phiếu đã lưu.
+   * Điểm giáo viên đã chấm (ô Đ/S trên giấy, bấm trên màn hình) giữ nguyên; câu chưa chấm tay thì theo chế độ mới.
+   */
+  async function changeEssayMode(m: 'ai' | 'manual') {
+    if (!batch || !cfg || m === essayModeOf(cfg)) return
+    const label = m === 'ai' ? 'chấm máy (AI đọc chữ viết, so đáp án)' : 'chấm tay'
+    if (
+      sheets.length &&
+      !confirm(
+        `Đổi Phần B sang ${label} và chấm lại ${sheets.length} phiếu đã lưu?\n` +
+          (m === 'manual'
+            ? 'Câu chưa được cô chấm tay sẽ tính 0 điểm cho tới khi chấm (mở bài ở tab Kết quả → Sửa bài làm).'
+            : 'Câu chưa được cô chấm tay sẽ tính theo chữ đã đọc so với đáp án (phiếu chấm tay trước đây chưa có chữ đọc → 0 điểm cho tới khi chấm).'),
+      )
+    )
+      return
+    await rescoreWith({ ...cfg, essayMode: m }, `Đã đổi Phần B sang ${label}`)
+  }
+
+  /** Lưu cấu hình mới rồi chấm lại mọi phiếu đã lưu theo đáp án hiện có */
+  async function rescoreWith(next: PaperConfig, doneLabel: string) {
+    if (!batch) return
     setRescoring(true)
     try {
-      const next: PaperConfig = { ...cfg, tfMethod: m }
       const { error } = await supabase.from('paper_batches').update({ config: next }).eq('id', batch.id)
       if (error) throw error
       let n = 0
@@ -428,7 +475,7 @@ export default function TeacherPaperGradingDetail() {
         n++
       }
       await loadAll()
-      if (sheets.length) alert(`Đã đổi sang ${label} và chấm lại ${n} phiếu.`)
+      if (sheets.length) alert(`${doneLabel} và chấm lại ${n} phiếu.`)
     } catch (e) {
       alert((e as Error).message)
     } finally {
@@ -440,21 +487,28 @@ export default function TeacherPaperGradingDetail() {
   async function switchSheet(to: SheetKind) {
     if (!batch || !cfg || to === cfg.sheet) return
     if (sheets.length) return alert('Đợt chấm đã có phiếu được lưu nên không đổi loại phiếu được. Hãy tạo đợt chấm mới.')
-    const L = to === 'school' ? SCHOOL_LIMITS : to === 'grid35' ? GRID35_LIMITS : null
-    if (L && (cfg.n1 > L.n1 || cfg.n2 > L.n2 || cfg.n3 > L.n3))
-      return alert(
-        to === 'school'
-          ? `Phiếu của trường chỉ có ${L.n1} – ${L.n2} – ${L.n3} câu, đợt chấm này có ${cfg.n1} – ${cfg.n2} – ${cfg.n3} câu.`
-          : `Phiếu 35 câu chỉ có ${L.n1} câu trắc nghiệm A–D (không có Phần 2, Phần 3), đợt chấm này có ${cfg.n1} – ${cfg.n2} – ${cfg.n3} câu.`,
-      )
-    if (to === 'class' && cfg.n3 > P3_GRID_MAX) return alert(`Phiếu web tạo: Phần III (lưới tô ô) tối đa ${P3_GRID_MAX} câu, đợt chấm này có ${cfg.n3} câu.`)
+    // phiếu Tiếng Anh có cấu trúc riêng (35 + 12 câu tự luận dạng chữ) — đáp án đã nhập không dùng chung được
+    if ((to === 'english' || cfg.sheet === 'english') && keys.length)
+      return alert('Đợt chấm đã có đáp án theo cấu trúc khác nên không đổi sang / từ phiếu Tiếng Anh được. Xoá đáp án hoặc tạo đợt chấm mới.')
+    if (to === 'english') {
+      if (!confirm('Đổi sang Phiếu Tiếng Anh (35 trắc nghiệm + 12 tự luận, thang 10)?')) return
+      return void saveConfig({ ...ENGLISH_CONFIG, essayMode: 'manual', identity: cfg.identity === 'name' ? 'name' : 'phach' })
+    }
+    const base: PaperConfig =
+      cfg.sheet === 'english'
+        ? { ...cfg, n1: DEFAULT_CONFIG.n1, n2: DEFAULT_CONFIG.n2, n3: DEFAULT_CONFIG.n3, p1: DEFAULT_CONFIG.p1, p2: DEFAULT_CONFIG.p2, p3: DEFAULT_CONFIG.p3, essayMode: undefined }
+        : cfg
+    const L = to === 'school' ? SCHOOL_LIMITS : null
+    if (L && (base.n1 > L.n1 || base.n2 > L.n2 || base.n3 > L.n3))
+      return alert(`Phiếu của trường chỉ có ${L.n1} – ${L.n2} – ${L.n3} câu, đợt chấm này có ${base.n1} – ${base.n2} – ${base.n3} câu.`)
+    if (to === 'class' && base.n3 > P3_GRID_MAX) return alert(`Phiếu web tạo: Phần III (lưới tô ô) tối đa ${P3_GRID_MAX} câu, đợt chấm này có ${base.n3} câu.`)
     // đổi sang phiếu web tạo: phiếu sẽ in mới nên dùng Phần III lưới tô
-    const asClass: PaperConfig = { ...cfg, p3Mode: 'bubble' }
+    const asClass: PaperConfig = { ...base, p3Mode: 'bubble' }
     if (to === 'class' && !fitsA4(asClass)) return alert('Đề quá dài, phiếu không vừa 1 trang A4.')
     const next: PaperConfig =
       to === 'class'
         ? { ...asClass, sheet: 'class', identity: 'name', paper: fitsHalfA4(asClass) ? 'A5' : 'A4', bigBubbles: !fitsHalfA4(asClass), parts: undefined, form: undefined }
-        : { ...cfg, sheet: to, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: to === 'school' ? cfg.parts || 'all' : undefined, p3Mode: undefined, form: undefined }
+        : { ...base, sheet: to, identity: 'phach', paper: undefined, bigBubbles: undefined, parts: base.parts || 'all', p3Mode: undefined, form: undefined }
     await saveConfig(next)
   }
 
@@ -530,12 +584,16 @@ export default function TeacherPaperGradingDetail() {
       {count !== undefined && <span className="count">{count}</span>}
     </button>
   )
+  const eng = isEnglish(cfg)
+  const retired = isRetiredSheet(cfg)
   const sheetName =
     cfg.sheet === 'school'
       ? 'Phiếu của trường (phách)'
-      : cfg.sheet === 'grid35'
-        ? 'Phiếu 35 câu (phách)'
-        : cfg.sheet === 'class'
+      : eng
+        ? 'Phiếu Tiếng Anh (35 Trắc nghiệm + 12 Tự luận)'
+        : retired
+          ? 'Phiếu 35 câu chữ trong ô (đã ngừng hỗ trợ)'
+          : cfg.sheet === 'class'
           ? sForm
             ? 'Phiếu chuẩn dạng trường (web tạo)'
             : 'Phiếu tô ô do web tạo'
@@ -556,8 +614,13 @@ export default function TeacherPaperGradingDetail() {
               <span className="badge gray">{sForm ? '1 trang A4 · có SBD + Mã đề' : describeClassPaper(cfg, cfg.paper, cfg.bigBubbles)}</span>
             )}
             <span className="badge gray">
-              P1: {cfg.n1} × {cfg.p1}đ
+              {eng ? 'Phần A' : 'P1'}: {cfg.n1} × {cfg.p1}đ
             </span>
+            {eng && (
+              <span className="badge gray">
+                Phần B: {cfg.n3} × {cfg.p3}đ · {essayModeOf(cfg) === 'ai' ? 'chấm máy' : 'chấm tay'}
+              </span>
+            )}
             {cfg.sheet === 'class' && !sForm && cfg.p1Frame && cfg.p1Frame > cfg.n1 && (
               <span className="badge gray" title="Phiếu in khung chuẩn, máy bỏ qua các câu dư">
                 Khung {cfg.p1Frame} câu · chấm {cfg.n1}
@@ -568,12 +631,12 @@ export default function TeacherPaperGradingDetail() {
                 P2: {cfg.n2} × {cfg.p2}đ
               </span>
             )}
-            {cfg.n3 > 0 ? (
+            {eng ? null : cfg.n3 > 0 ? (
               <span className={`badge gray ${p3Bubble(cfg) ? 'p3grid' : ''}`}>
                 P3: {cfg.n3} × {cfg.p3}đ{cfg.sheet === 'class' ? (p3Bubble(cfg) ? ' · tô ô' : ' · viết tay') : ''}
               </span>
             ) : (
-              cfg.sheet !== 'grid35' && <span className="badge warn">Phần III: không chấm</span>
+              !retired && <span className="badge warn">Phần III: không chấm</span>
             )}
             {cfg.identity !== 'phach' && !batch.class_id && <span className="badge warn">Không gắn lớp</span>}
           </div>
@@ -585,8 +648,8 @@ export default function TeacherPaperGradingDetail() {
         <button
           type="button"
           className="qa orange"
-          disabled={!keys.length}
-          title={keys.length ? '' : 'Cần nhập đáp án trước'}
+          disabled={!keys.length || retired}
+          title={retired ? 'Mẫu phiếu đã ngừng hỗ trợ' : keys.length ? '' : 'Cần nhập đáp án trước'}
           onClick={() => {
             setTab('grade')
             setCameraSignal((n) => n + 1)
@@ -597,7 +660,7 @@ export default function TeacherPaperGradingDetail() {
             Quét bài<small>Camera / ảnh / PDF scan</small>
           </span>
         </button>
-        {cfg.sheet === 'class' && (
+        {isPrintable(cfg) && (
           <button type="button" className="qa violet" onClick={() => pdf('pdf')} disabled={!!pdfBusy}>
             <span className="ico">⬇</span>
             <span>
@@ -617,7 +680,7 @@ export default function TeacherPaperGradingDetail() {
             </span>
           </button>
         )}
-        {cfg.sheet === 'class' && (
+        {isPrintable(cfg) && (
           <button type="button" className="qa" onClick={() => pdf('docx')} disabled={!!pdfBusy}>
             <span className="ico">📝</span>
             <span>
@@ -674,6 +737,12 @@ export default function TeacherPaperGradingDetail() {
         </div>
       </div>
 
+      {retired && (
+        <div className="notice warn">
+          Đợt chấm này dùng mẫu <b>"Phiếu 35 câu (chữ A B C D trong ô)"</b> — mẫu đã được gỡ khỏi hệ thống. Kết quả đã lưu vẫn xem và xuất
+          Excel được, nhưng không quét thêm phiếu. Đề tiếng Anh mới: tạo đợt chấm với <b>Phiếu Tiếng Anh (35 Trắc nghiệm + 12 Tự luận)</b>.
+        </div>
+      )}
       {incompleteKeys.length > 0 && (
         <div className="notice warn">
           Đáp án mã đề <b>{incompleteKeys.map((k) => k.ma_de).join(', ')}</b> chưa đủ theo cấu trúc hiện tại
@@ -696,6 +765,32 @@ export default function TeacherPaperGradingDetail() {
                 <option value="ministry_partial">Thang Bộ GDĐT (1 ý 10%, 2 ý 25%, 3 ý 50%, 4 ý 100%)</option>
                 <option value="equal_split">Chia đều (mỗi ý 25%)</option>
               </select>
+              {rescoring && ' đang chấm lại…'}
+            </span>
+          )}
+          {eng && (
+            <span className="small">
+              Chấm Phần B (tự luận):{' '}
+              <span className="seg small">
+                <button
+                  type="button"
+                  className={essayModeOf(cfg) === 'manual' ? 'on' : ''}
+                  disabled={rescoring}
+                  title="Giáo viên đánh dấu ✓ (hoặc tô) ô Đ/S ở cột GV chấm trên giấy hoặc bấm chấm trên ảnh cắt từng câu"
+                  onClick={() => changeEssayMode('manual')}
+                >
+                  🖍 Chấm tay
+                </button>
+                <button
+                  type="button"
+                  className={essayModeOf(cfg) === 'ai' ? 'on' : ''}
+                  disabled={rescoring}
+                  title="AI đọc chữ viết câu 36–47, so đáp án, đề xuất điểm; câu khó đọc tô vàng để cô duyệt"
+                  onClick={() => changeEssayMode('ai')}
+                >
+                  🤖 Chấm máy (AI)
+                </button>
+              </span>
               {rescoring && ' đang chấm lại…'}
             </span>
           )}
@@ -759,7 +854,7 @@ export default function TeacherPaperGradingDetail() {
               <option value="">↔ Đổi loại phiếu…</option>
               {cfg.sheet !== 'class' && <option value="class">Phiếu tô ô do web tạo</option>}
               {cfg.sheet !== 'school' && <option value="school">Phiếu của trường (40 – 6 – 8)</option>}
-              {cfg.sheet !== 'grid35' && <option value="grid35">Phiếu 35 câu (chữ trong ô)</option>}
+              {cfg.sheet !== 'english' && <option value="english">Phiếu Tiếng Anh (35 TN + 12 TL)</option>}
             </select>
           )}
         </div>
@@ -859,13 +954,17 @@ function KeySection(props: {
     setDraft((d) => (d ? { ...d, dataUrl, reading: true, error: '' } : d))
     try {
       // Đáp án quan trọng nhất -> luôn đọc 2 lần đối chiếu
-      const r = bubble ? await readBubbleSheet(dataUrl, cfg, true) : await readSheet(dataUrl, cfg, 'key', true)
+      // phiếu Tiếng Anh: luôn cho AI đọc chữ viết Phần B (đáp án tự luận) dù đợt chấm đang chấm tay
+      const r = bubble ? await readBubbleSheet(dataUrl, cfg, true, { essayText: true }) : await readSheet(dataUrl, cfg, 'key', true)
       const flags = { ...r.flags }
       // phiếu đáp án không cần họ tên / phách
       delete flags['name']
       delete flags['phach']
+      // đáp án không mang điểm chấm tay
+      const answers: PaperAnswers = { ...r.answers }
+      delete answers.p3Score
       setDraft((d) =>
-        d ? { ...d, answers: r.answers, flags, maDe: d.maDe || r.maDe, reading: false, dataUrl: r.overlay || dataUrl } : d,
+        d ? { ...d, answers, flags, maDe: d.maDe || r.maDe, reading: false, dataUrl: r.overlay || dataUrl } : d,
       )
     } catch (e) {
       setDraft((d) => (d ? { ...d, reading: false, error: (e as Error).message } : d))
@@ -960,7 +1059,7 @@ function KeySection(props: {
     if (!draft) return
     const maDe = draft.maDe.trim()
     const miss = missingKeyCells(draft.answers, cfg)
-    const bad = invalidShortKeys(draft.answers)
+    const bad = invalidShortKeys(draft.answers, cfg)
     const errs: string[] = []
     if (!maDe) errs.push('Chưa nhập mã đề.')
     if (keys.some((k) => normMaDe(k.ma_de) === normMaDe(maDe) && k.id !== draft.id)) errs.push(`Mã đề ${maDe} đã có đáp án.`)
@@ -979,7 +1078,10 @@ function KeySection(props: {
       return
 
     setSaving(true)
-    const payload = { batch_id: batchId, teacher_id: teacherId, ma_de: maDe, answers: draft.answers }
+    // đáp án không mang điểm chấm tay (trường p3Score chỉ dùng cho bài làm phiếu Tiếng Anh)
+    const keyAnswers: PaperAnswers = { ...draft.answers }
+    delete keyAnswers.p3Score
+    const payload = { batch_id: batchId, teacher_id: teacherId, ma_de: maDe, answers: keyAnswers }
     const old = draft.id ? keys.find((k) => k.id === draft.id) : undefined
     const res = draft.id
       ? await supabase.from('paper_keys').update(payload).eq('id', draft.id)
@@ -1032,7 +1134,27 @@ function KeySection(props: {
           <span className="num">1</span>
           <h2>Đáp án theo mã đề</h2>
         </div>
-        {bubble ? (
+        {isEnglish(cfg) ? (
+          <div style={{ color: 'var(--muted)', marginTop: 0, fontSize: 14 }}>
+            <p style={{ margin: '0 0 6px' }}>Đáp án gồm Phần A (câu 1–35: A/B/C/D) và Phần B (câu 36–47: từ / câu tiếng Anh). Có 3 cách:</p>
+            <ol style={{ margin: '0 0 8px', paddingLeft: 20 }}>
+              <li>
+                <b>Bấm "+ Thêm đáp án mã đề"</b>, chọn đáp án Phần A trên lưới và gõ đáp án Phần B. Câu có nhiều cách viết đúng: ngăn bằng dấu{' '}
+                <b>|</b> (VD <i>happiness | happyness</i>; <i>If I were you, I would… | Were I you, I would…</i>).
+              </li>
+              <li>
+                <b>Bảng đáp án của đề</b> (PDF / ảnh): AI đọc 2 lần đối chiếu, chép cả đáp án tự luận.
+              </li>
+              <li>
+                <b>Tô / viết đáp án lên một tờ phiếu Tiếng Anh</b> rồi chụp (AI đọc chữ viết Phần B — nhớ rà lại từng câu).
+              </li>
+            </ol>
+            <p style={{ margin: 0 }}>
+              Chấm máy so chữ không phân biệt hoa/thường, dấu cách thừa, dấu chấm cuối câu, dấu nháy cong/thẳng và các dạng viết tắt chắc chắn
+              (don't = do not, can't = cannot, I'm = I am…). Ô nào chưa chắc tô vàng để cô rà; đáp án phải đủ tất cả các ô mới lưu được.
+            </p>
+          </div>
+        ) : bubble ? (
           <div style={{ color: 'var(--muted)', marginTop: 0, fontSize: 14 }}>
             <p style={{ margin: '0 0 6px' }}>Có 3 cách đưa đáp án vào:</p>
             <ol style={{ margin: '0 0 8px', paddingLeft: 20 }}>
@@ -1076,7 +1198,7 @@ function KeySection(props: {
                 Xoá
               </button>
             </div>
-            <PaperAnswerGrid cfg={cfg} value={k.answers} />
+            <PaperAnswerGrid cfg={cfg} value={k.answers} isKey />
           </div>
         ))}
         {!draft && (
@@ -1149,12 +1271,13 @@ function KeySection(props: {
                 cfg={cfg}
                 value={draft.answers}
                 flags={draft.flags}
+                isKey
                 onChange={(v) => setDraft({ ...draft, answers: v, flags: clearChangedFlags(draft.answers, v, draft.flags, cfg) })}
               />
               <p style={{ fontSize: 12.5, margin: '6px 0 0', wordBreak: 'break-word' }}>
                 <b>Đáp án dạng chữ:</b> {answersToText(draft.answers)}
               </p>
-              <FlagList flags={draft.flags} onClear={() => setDraft({ ...draft, flags: {} })} />
+              <FlagList cfg={cfg} flags={draft.flags} onClear={() => setDraft({ ...draft, flags: {} })} />
             </div>
           </div>
           {draft.error && <div className="notice err">{draft.error}</div>}
@@ -1192,7 +1315,12 @@ function KeySection(props: {
 /** Danh sách lý do các ô tô vàng + nút xác nhận đã rà */
 const ROMAN = ['', 'I', 'II', 'III']
 
-function flagLabel(id: string): string {
+function flagLabel(id: string, cfg?: PaperConfig): string {
+  if (cfg && isEnglish(cfg)) {
+    const m = /^([13])\.(\d+)$/.exec(id)
+    if (m) return m[1] === '1' ? `Phần A – câu ${m[2]}` : `Phần B – câu ${p3No(cfg, Number(m[2]) - 1)}`
+    if (id === '3.*') return 'Phần B – số câu'
+  }
   if (id === 'made') return 'Mã đề'
   if (id === 'name') return 'Họ tên'
   if (id === 'phach') return 'Phách'
@@ -1204,7 +1332,7 @@ function flagLabel(id: string): string {
 }
 
 /** Danh sách lý do các ô tô vàng (phân loại: bỏ trống / tô nhiều ô / tô mờ / ảnh kém) + nút xác nhận đã rà */
-function FlagList({ flags, onClear }: { flags: Record<CellId, string>; onClear: () => void }) {
+function FlagList({ flags, onClear, cfg }: { flags: Record<CellId, string>; onClear: () => void; cfg?: PaperConfig }) {
   const entries = Object.entries(flags)
   if (!entries.length) return null
   // ảnh kém lên đầu, rồi tô nhiều ô, bỏ trống, tô mờ…
@@ -1228,7 +1356,7 @@ function FlagList({ flags, onClear }: { flags: Record<CellId, string>; onClear: 
             <li key={id}>
               <span className={`badge ${k === 'image' || k === 'multi' ? 'wrong' : k === 'info' || k === 'other' ? 'gray' : 'warn'}`}>{FLAG_KIND_LABEL[k]}</span>
               <span>
-                <b>{flagLabel(id)}</b>: {why}
+                <b>{flagLabel(id, cfg)}</b>: {why}
               </span>
             </li>
           )
@@ -1378,7 +1506,8 @@ function GradeSection(props: {
         if (phach) {
           // Bài cắt phách: nhận diện bằng Mã phách + Số phách
           delete flags['name']
-          if (!r.maPhach || !r.soPhach)
+          // phiếu Tiếng Anh chỉ có ô Mã phách (số phách không bắt buộc)
+          if (!r.maPhach || (!isEnglish(c) && !r.soPhach))
             flags['phach'] = flags['phach'] || `Chưa đọc được ${!r.maPhach ? 'mã phách' : 'số phách'} — hãy nhập`
         } else {
           // Khớp họ tên với danh sách lớp; STT (nếu có) dùng để xác nhận khi tên chưa chắc
@@ -1484,8 +1613,11 @@ function GradeSection(props: {
       )
     const kk = keys.find((k) => k.ma_de === it.maDe)
     if (kk && !keyIsComplete(kk.answers, cfg)) errs.push(`Đáp án mã ${kk.ma_de} chưa đủ — bổ sung ở tab 1 rồi lưu.`)
+    // phiếu Tiếng Anh chấm tay: mọi câu tự luận phải có điểm (ô Đ/S trên giấy hoặc bấm chấm trên màn hình)
+    const todo = it.answers ? ungradedEssays(it.answers, cfg) : []
+    if (todo.length) errs.push(`Còn ${todo.length} câu tự luận chưa chấm (câu ${todo.map((i) => p3No(cfg, i)).join(', ')}).`)
     if (phach) {
-      if (!it.maPhach.trim() || !it.soPhach.trim()) errs.push('Chưa có mã phách / số phách.')
+      if (!it.maPhach.trim() || (!isEnglish(cfg) && !it.soPhach.trim())) errs.push(isEnglish(cfg) ? 'Chưa có mã phách.' : 'Chưa có mã phách / số phách.')
       const dupQ = queue.find((o) => o.uid !== it.uid && o.status === 'saved' && samePhach(o, it.maPhach, it.soPhach))
       if (dupQ) errs.push('Phách này vừa được chấm ở phiếu khác trong lượt này.')
       if (Object.keys(it.flags).length) errs.push('Còn ô tô vàng chưa rà.')
@@ -1609,6 +1741,12 @@ function GradeSection(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [counts.review, counts.waiting, counts.reading, warnCount])
 
+  if (isRetiredSheet(cfg))
+    return (
+      <div className="card">
+        <p>Mẫu "Phiếu 35 câu (chữ A B C D trong ô)" đã ngừng hỗ trợ — không quét thêm phiếu cho đợt chấm này.</p>
+      </div>
+    )
   if (!keys.length)
     return (
       <div className="card">
@@ -1659,7 +1797,9 @@ function GradeSection(props: {
             ))}
           <label className="check small">
             <input type="checkbox" checked={doubleCheck} onChange={(e) => setDoubleCheck(e.target.checked)} />
-            {isBubbleSheet(cfg)
+            {isEnglish(cfg)
+              ? `Chữ viết tay (họ tên, mã phách${essayModeOf(cfg) === 'ai' ? ', Phần B tự luận' : ''}) đọc 2 lần bằng 2 model để đối chiếu`
+              : isBubbleSheet(cfg)
               ? 'Chữ viết tay (mã đề, phách/họ tên, Phần III) đọc 2 lần bằng 2 model để đối chiếu'
               : 'Đọc 2 lần bằng 2 model để đối chiếu (chính xác hơn, tốn gấp đôi lượt AI)'}
           </label>
@@ -1793,7 +1933,7 @@ function QueueCard(props: {
         {sc && (
           <div className="qc-score">
             <span>
-              P1 <b>{sc.p1}</b>
+              {isEnglish(cfg) ? 'A' : 'P1'} <b>{sc.p1}</b>
             </span>
             {cfg.n2 > 0 && (
               <span>
@@ -1802,7 +1942,8 @@ function QueueCard(props: {
             )}
             {cfg.n3 > 0 && (
               <span>
-                P3 <b>{sc.p3}</b>
+                {isEnglish(cfg) ? 'B' : 'P3'} <b>{sc.p3}</b>
+                {isEnglish(cfg) && it.answers && ungradedEssays(it.answers, cfg).length > 0 ? <small> (còn {ungradedEssays(it.answers, cfg).length} câu chưa chấm)</small> : null}
               </span>
             )}
             <span className="badge ok">
@@ -1860,7 +2001,7 @@ function QueueCard(props: {
                       />
                     </div>
                     <div style={{ width: 120 }}>
-                      <label>Số phách</label>
+                      <label>Số phách{isEnglish(cfg) ? ' (nếu có)' : ''}</label>
                       <input
                         value={it.soPhach}
                         disabled={saved}
@@ -1990,8 +2131,20 @@ function QueueCard(props: {
                   Chưa tính điểm vì chưa có mã đề chấm — chọn mã đề ở ô "Mã đề chấm" phía trên.
                 </p>
               )}
+              {isEnglish(cfg) && (
+                <EssayGrader
+                  cfg={cfg}
+                  base={it.read?.overlayBase}
+                  geo={it.read?.overlayGeo}
+                  answers={it.answers}
+                  answerKey={key?.answers}
+                  flags={it.flags}
+                  disabled={saved}
+                  onChange={(answers, flags) => onPatch({ answers, flags })}
+                />
+              )}
               {key && <ResultSummary cfg={cfg} answers={it.answers} answerKey={key.answers} />}
-              {!saved && <FlagList flags={it.flags} onClear={() => onPatch({ flags: {} })} />}
+              {!saved && <FlagList cfg={cfg} flags={it.flags} onClear={() => onPatch({ flags: {} })} />}
               {it.read?.note && <p style={{ fontSize: 12.5, color: 'var(--muted)' }}>Ghi chú của AI: {it.read.note}</p>}
               {it.error && <div className="notice err">{it.error}</div>}
               {!saved && (
@@ -2147,7 +2300,7 @@ function ResultSection(props: {
     const key = keys.find((k) => k.ma_de === edit.maDe)
     if (!key) return alert('Mã đề chưa có đáp án.')
     const s = sheets.find((x) => x.id === edit.id)!
-    if (phach && (!edit.maPhach.trim() || !edit.soPhach.trim())) return alert('Cần có mã phách và số phách.')
+    if (phach && (!edit.maPhach.trim() || (!isEnglish(cfg) && !edit.soPhach.trim()))) return alert(isEnglish(cfg) ? 'Cần có mã phách.' : 'Cần có mã phách và số phách.')
     if (phach && sheets.some((x) => x.id !== s.id && phachKey(x) === phachKey({ ma_phach: edit.maPhach, so_phach: edit.soPhach })))
       return alert('Phách này đã có phiếu khác trong đợt chấm.')
     const sc = scorePaper(edit.answers, key.answers, cfg)
@@ -2171,7 +2324,9 @@ function ResultSection(props: {
 
   const exportExcel = () => exportBatchExcel(batch, cfg, keys, sheets, props.roster)
   const hasP3 = cfg.n3 > 0
-  const nCols = 7 + (phach ? 1 : 0) + (hasP3 ? 1 : 0)
+  const eng = isEnglish(cfg)
+  const hasP2 = !eng
+  const nCols = 6 + (hasP2 ? 1 : 0) + (phach ? 1 : 0) + (hasP3 ? 1 : 0)
   const [onlyWarn, setOnlyWarn] = useState(false)
   const shown = onlyWarn ? sorted.filter((s) => (s.read_flags && Object.keys(s.read_flags).length) || (s.edited_cells || []).length) : sorted
   // phân bố điểm (thang 10 chia 5 khoảng)
@@ -2235,9 +2390,9 @@ function ResultSection(props: {
             {phach && <th>Phách</th>}
             <th>Họ và tên</th>
             <th>Mã đề</th>
-            <th className="num">P1</th>
-            <th className="num">P2</th>
-            {hasP3 && <th className="num">P3</th>}
+            <th className="num">{eng ? 'Phần A' : 'P1'}</th>
+            {hasP2 && <th className="num">P2</th>}
+            {hasP3 && <th className="num">{eng ? 'Phần B' : 'P3'}</th>}
             <th className="num">Tổng</th>
             <th></th>
           </tr>
@@ -2270,7 +2425,7 @@ function ResultSection(props: {
                         className="badge warn"
                         style={{ marginLeft: 6 }}
                         title={Object.entries(s.read_flags)
-                          .map(([id, why]) => `${flagLabel(id)}: ${why}`)
+                          .map(([id, why]) => `${flagLabel(id, cfg)}: ${why}`)
                           .join('\n')}
                       >
                         ⚠ {Object.keys(s.read_flags).length} cảnh báo khi đọc
@@ -2279,7 +2434,7 @@ function ResultSection(props: {
                   </td>
                   <td>{s.ma_de}</td>
                   <td className="num">{s.part_scores.p1}</td>
-                  <td className="num">{s.part_scores.p2}</td>
+                  {hasP2 && <td className="num">{s.part_scores.p2}</td>}
                   {hasP3 && <td className="num">{s.part_scores.p3}</td>}
                   <td className="num">
                     <span className="score">{s.score}</span>

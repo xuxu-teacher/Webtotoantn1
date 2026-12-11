@@ -1,47 +1,55 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react'
 
+/**
+ * Render HTML có chứa công thức LaTeX ($...$ / $$...$$) bằng MathJax 3.
+ * MathJax được cấu hình và nạp sẵn trong index.html (giống cách dự án
+ * "taodeword" tham khảo đã dùng) — xử lý tốt các cấu trúc phức tạp
+ * (ma trận, hệ phương trình \begin{aligned}...\end{aligned}, phân số lồng
+ * nhau...) tốt hơn KaTeX, và không phụ thuộc thêm thư viện nào ở phía app.
+ */
 declare global {
   interface Window {
-    MathJax?: any;
+    MathJax?: {
+      typesetPromise?: (elements?: HTMLElement[]) => Promise<void>
+      typesetClear?: (elements?: HTMLElement[]) => void
+    }
   }
 }
 
 interface Props {
-  /** Một trong hai: mathml (chuỗi <math>...</math> đầy đủ) hoặc latex (không có dấu $). */
-  mathml?: string;
-  latex?: string;
+  html: string
+  className?: string
+  block?: boolean
 }
 
-/**
- * Render công thức bằng MathJax (tải qua CDN trong index.html, component
- * "tex-mml-chtml" hỗ trợ cả input MathML lẫn TeX) — thay cho việc tự viết bộ
- * chuyển đổi/hiển thị công thức, để đảm bảo hiển thị đúng chuẩn toán học.
- */
-export default function MathRenderer({ mathml, latex }: Props) {
-  const ref = useRef<HTMLSpanElement>(null);
+function MathRenderer({ html, className = '', block = false }: Props) {
+  const ref = useRef<HTMLDivElement | HTMLSpanElement>(null)
+  const lastValue = useRef<string>('')
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
+    if (!ref.current) return
+    if (lastValue.current === html) return
+    ref.current.innerHTML = html
+    lastValue.current = html
 
-    if (mathml) {
-      el.innerHTML = mathml;
-    } else if (latex) {
-      el.textContent = `\\(${latex}\\)`;
-    } else {
-      el.textContent = '';
-      return;
-    }
+    const timer = window.setTimeout(() => {
+      if (!ref.current || !window.MathJax?.typesetPromise) return
+      window.MathJax.typesetClear?.([ref.current])
+      window.MathJax.typesetPromise([ref.current]).catch((err) =>
+        console.error('[MathRenderer] Lỗi khi render công thức:', err)
+      )
+    }, 10)
+    return () => window.clearTimeout(timer)
+  }, [html])
 
-    const mj = window.MathJax;
-    if (mj?.typesetPromise) {
-      mj.typesetPromise([el]).catch(() => {
-        /* ignore lỗi hiển thị lẻ tẻ, không chặn phần còn lại của trang */
-      });
-    } else if (mj?.startup?.promise) {
-      mj.startup.promise.then(() => mj.typesetPromise?.([el]));
-    }
-  }, [mathml, latex]);
-
-  return <span ref={ref} className="math" />;
+  const Tag = block ? 'div' : 'span'
+  return (
+    <Tag
+      ref={ref as any}
+      className={className}
+      style={{ whiteSpace: block ? 'pre-wrap' : 'normal', overflowWrap: 'anywhere' }}
+    />
+  )
 }
+
+export default memo(MathRenderer)

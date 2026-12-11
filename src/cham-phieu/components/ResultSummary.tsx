@@ -3,7 +3,7 @@
  * kèm tổng số và bộ lọc để giáo viên nắm nhanh.
  */
 import { useState } from 'react'
-import { PaperAnswers, PaperConfig, TF_KEYS, paperShortEqual, scorePaper, skipsP3, tfLabel } from '../utils/omr'
+import { PaperAnswers, PaperConfig, TF_KEYS, isEnglish, p3No, p3Point, partNames, scorePaper, skipsP3, tfLabel } from '../utils/omr'
 
 type Filter = 'all' | 'right' | 'wrong'
 
@@ -65,14 +65,20 @@ export default function ResultSummary({ cfg, answers, answerKey, compact }: Prop
     for (let i = 0; i < cfg.n3; i++) {
       const a = answers.p3[i],
         k = answerKey.p3[i]
+      const pt = p3Point(answers, answerKey, i, cfg)
+      const label = `${p3No(cfg, i)}`
+      const by = pt.byTeacher ? ' · GV chấm' : ''
       p3.push(
-        !a
-          ? { label: `${i + 1}`, detail: `ĐA ${k || '?'}`, state: 'blank' }
-          : paperShortEqual(a, k || '')
-            ? { label: `${i + 1}`, detail: a, state: 'right' }
-            : { label: `${i + 1}`, detail: `${a} → ${k || '?'}`, state: 'wrong' },
+        !pt.graded
+          ? { label, detail: 'chưa chấm', state: 'blank' }
+          : pt.ok
+            ? { label, detail: `${a || ''}${by}`, state: 'right' }
+            : !a && !pt.byTeacher
+              ? { label, detail: `ĐA ${k || '?'}`, state: 'blank' }
+              : { label, detail: `${a || '(trống)'} → ${k || '?'}${by}`, state: 'wrong' },
       )
     }
+  const names = partNames(cfg)
 
   const count = (xs: Item[], s: Item['state']) => xs.filter((x) => x.state === s).length
   const all = [...p1, ...p2, ...p3]
@@ -133,9 +139,9 @@ export default function ResultSummary({ cfg, answers, answerKey, compact }: Prop
           ))}
         </div>
       </div>
-      {part('Phần I', p1, sc.p1, '', cfg.n1 * cfg.p1)}
-      {part('Phần II', p2, sc.p2, cfg.n2 ? ` · ${p2ItemsOk}/${cfg.n2 * 4} ý đúng` : '', cfg.n2 * cfg.p2)}
-      {part('Phần III', p3, sc.p3, '', cfg.n3 * cfg.p3)}
+      {part(names.p1, p1, sc.p1, '', cfg.n1 * cfg.p1)}
+      {part(names.p2, p2, sc.p2, cfg.n2 ? ` · ${p2ItemsOk}/${cfg.n2 * 4} ý đúng` : '', cfg.n2 * cfg.p2)}
+      {part(names.p3, p3, sc.p3, isEnglish(cfg) ? ' (tự luận)' : '', cfg.n3 * cfg.p3)}
     </div>
   )
 }

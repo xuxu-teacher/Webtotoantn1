@@ -8,7 +8,7 @@
  *   GEMINI_API_KEY, GEMINI_MODELS (tuỳ chọn), ANTHROPIC_API_KEY (tuỳ chọn), CLAUDE_MODEL (tuỳ chọn)
  *   OMR_MODELS (tuỳ chọn) – danh sách model riêng cho chấm phiếu, ưu tiên hơn GEMINI_MODELS
  *
- * Body: { image: base64, mode: 'key'|'sheet'|'fields'|'keytable', kind?: 'school'|'class'|'grid35', n1, n2, n3, modelOffset?: number,
+ * Body: { image: base64, mode: 'key'|'sheet'|'fields'|'keytable', kind?: 'school'|'class'|'english', n1, n2, n3, modelOffset?: number,
  *         p3bubble?: boolean (phiếu lớp mới: Phần III là lưới tô do máy đọc — AI chỉ đọc phần đầu phiếu, gửi kèm n3 = 0),
  *         text?: string (lớp chữ của trang PDF bảng đáp án, nếu có),
  *         images?: string[], texts?: string[] (bảng đáp án NHIỀU TRANG gửi cùng lúc — thay cho image/text) }
@@ -77,25 +77,48 @@ CHỈ TRẢ VỀ JSON đúng dạng sau (mảng p1 có đúng ${n1} phần tử,
 {"ho_ten":"","lop":"","ma_de":"","p1":["A",...],"p2":[["Đ","S","Đúng",""],...],"p3":["-1",...],"uncertain":["P1.9"],"ghi_chu":""}`
 }
 
-/** Phiếu tô ô: chỉ còn các ô VIẾT TAY (thông tin đầu phiếu + Phần III) cần AI đọc */
-function fieldsPrompt(kind: 'school' | 'class' | 'grid35', n3: number, p3bubble = false): string {
-  if (kind === 'grid35')
-    return `Bạn là máy đọc chữ viết tay trên phiếu trả lời trắc nghiệm (THPT Việt Nam).
-Ảnh là PHẦN ĐẦU phiếu "PHIẾU TRẢ LỜI" đã cắt và nắn thẳng, gồm một bảng 3 ô: "Mã đề thi:", "Mã phách:", "Điểm:".
-Nhiệm vụ DUY NHẤT: chép lại CHÍNH XÁC chữ/số viết tay. KHÔNG đoán, KHÔNG tự sửa.
+/**
+ * Phiếu Tiếng Anh (35 trắc nghiệm + 12 tự luận): ảnh ghép các vùng chữ viết tay đã nắn thẳng
+ *  1. hàng "Họ và tên / Lớp / Mã phách"; 2. ô chữ số viết tay trên vùng tô SỐ BÁO DANH, MÃ ĐỀ;
+ *  3. (chỉ khi n3 > 0) PHẦN B: câu 36–39 (Word form, 1 từ trong ô), câu 40–47 (Sentence transformation, 2 dòng kẻ).
+ * Ô tô (Phần A, SBD, Mã đề, ô điểm GV) máy đã đọc bằng xử lý ảnh — AI không đọc.
+ */
+function englishFieldsPrompt(n3: number): string {
+  const essay =
+    n3 > 0
+      ? `
+- PHẦN DƯỚI: "PHẦN B. TỰ LUẬN" — học sinh viết TIẾNG ANH bằng tay:
+  • Câu 36, 37, 38, 39 (WORD FORM): MỘT từ (hoặc cụm rất ngắn) viết trong ô chữ nhật sau số câu.
+  • Câu 40 … 47 (SENTENCE TRANSFORMATION): một câu tiếng Anh viết trên 2 dòng kẻ sau số câu (dòng 2 là phần tiếp của câu).
+  Mảng "p3" có đúng ${n3} phần tử theo thứ tự câu 36, 37, …, ${35 + n3}. Chép NGUYÊN VĂN chữ học sinh viết, giữ đúng chính tả
+  (kể cả viết sai chính tả, sai ngữ pháp — TUYỆT ĐỐI KHÔNG sửa, KHÔNG tự hoàn thiện câu, KHÔNG dịch), giữ dấu nháy (don't), dấu phẩy, dấu chấm.
+  Ghép 2 dòng của một câu thành một chuỗi (cách nhau 1 dấu cách). Bỏ qua chữ in sẵn (số câu, nhãn "I. WORD FORM"…) và cột "GV chấm" bên phải.
+  Câu bỏ trống -> "". Chữ bị gạch xoá: bỏ phần bị gạch, lấy phần viết lại.
+  Chữ khó đọc (mờ, nét dính, có thể là nhiều từ khác nhau), viết tràn sang câu khác, hoặc bạn không chắc ≥ 95% -> vẫn chép cách đọc khả dĩ nhất
+  và đưa câu đó vào "uncertain" theo mã "B<số câu>" (VD "B41").`
+      : `
+- KHÔNG đọc Phần B (tự luận) — luôn trả "p3": [].`
+  return `Bạn là máy đọc chữ viết tay trên PHIẾU TRẢ LỜI MÔN TIẾNG ANH (trường THPT Việt Nam). Ảnh gồm các vùng đã cắt từ phiếu và nắn thẳng,
+ngăn bởi vạch xám. Nhiệm vụ DUY NHẤT: chép lại CHÍNH XÁC chữ/số viết tay. KHÔNG chấm bài, KHÔNG đoán, KHÔNG tự sửa.
 
-- Ô "Mã đề thi:" -> ma_de (thường 3 chữ số, VD "502"; có thể viết trên dòng chấm).
-- Ô "Mã phách:" thường có HAI số viết tay: số LỚN (VD "115") -> ma_phach; số NHỎ hơn, thường viết bằng MỰC ĐỎ ở góc dưới bên phải ô (VD "02") -> so_phach.
-  Chỉ có một số -> ghi vào ma_phach, so_phach = "".
-- KHÔNG đọc ô "Điểm" và các dòng chữ in sẵn (hướng dẫn, "PART A"...).
+- Vùng 1: hàng ô "Họ và tên:", "Lớp:", "Mã phách:" -> ho_ten (tiếng Việt, đủ dấu, viết hoa chữ cái đầu mỗi từ), lop, ma_phach.
+  Ô "Mã phách" có thể có thêm một số NHỎ viết bằng MỰC ĐỎ ở góc (số phách) -> so_phach; không có thì so_phach = "".
+- Vùng 2: các ô vuông nhỏ trên cột "SỐ BÁO DANH" (6 ô) và "MÃ ĐỀ" (3 ô), mỗi ô một chữ số viết tay -> stt (ghép các chữ số SBD), ma_de (ghép 3 chữ số).
+  Bỏ qua các ô tròn có chữ số in xám bên dưới.${essay}
 
 QUY TẮC
-1. Chú ý phân biệt 1 và 7, 4 và 9, 0 và 6, 5 và S, 2 và Z.
+1. Chú ý phân biệt 1 và 7, 4 và 9, 0 và 6, 5 và S, 2 và Z; chữ a/o, u/v, n/h, r/v, l/I trong tiếng Anh.
 2. Có gạch xoá rồi viết lại: lấy phần viết sau cùng (không bị gạch).
-3. Ô không chắc ≥ 95% phải có trong "uncertain" theo mã: "MA_DE", "MA_PHACH", "SO_PHACH".
+3. Chữ in sẵn trên phiếu (nhãn, số câu, dòng kẻ, chữ xám) không phải bài làm.
+4. Ô thông tin không chắc ≥ 95% đưa vào "uncertain" theo mã: "MA_DE", "MA_PHACH", "SO_PHACH", "HO_TEN", "STT", "LOP".
 
-CHỈ TRẢ VỀ JSON:
-{"ma_de":"","ma_phach":"","so_phach":"","ho_ten":"","stt":"","lop":"","p3":[],"uncertain":[],"ghi_chu":""}`
+CHỈ TRẢ VỀ JSON${n3 > 0 ? ` (p3 có đúng ${n3} phần tử)` : ''}:
+{"ma_de":"","ma_phach":"","so_phach":"","ho_ten":"","stt":"","lop":"","p3":[${n3 > 0 ? '"",...' : ''}],"uncertain":[],"ghi_chu":""}`
+}
+
+/** Phiếu tô ô: chỉ còn các ô VIẾT TAY (thông tin đầu phiếu + Phần III) cần AI đọc */
+function fieldsPrompt(kind: 'school' | 'class' | 'english', n3: number, p3bubble = false): string {
+  if (kind === 'english') return englishFieldsPrompt(n3)
   const header =
     kind === 'school'
       ? `- PHẦN TRÊN: đầu phiếu của trường gồm các ô "MÃ ĐỀ", "Mã phách", "Điểm TN", "Điểm TL", "Tổng điểm", "Số phách", "Số tờ".
@@ -147,15 +170,19 @@ CHỈ TRẢ VỀ JSON (p3 có đúng ${n3} phần tử):
 {"ma_de":"","ma_phach":"","so_phach":"","ho_ten":"","stt":"","lop":"","p3":["",...],"uncertain":[],"ghi_chu":""}`
 }
 
-/** Ảnh/trang PDF có BẢNG ĐÁP ÁN của đề (một hoặc nhiều mã đề) */
-function keyTablePrompt(n1: number, n2: number, n3: number, hasText: boolean, nPages = 1): string {
+/** Ảnh/trang PDF có BẢNG ĐÁP ÁN của đề (một hoặc nhiều mã đề). english = đề Tiếng Anh 35 trắc nghiệm + 12 tự luận */
+function keyTablePrompt(n1: number, n2: number, n3: number, hasText: boolean, nPages = 1, english = false): string {
   const parts = [
     `Phần I ${n1} câu trắc nghiệm 4 phương án (A/B/C/D)`,
     n2 ? `Phần II ${n2} câu Đúng/Sai, mỗi câu 4 ý a), b), c), d)` : 'KHÔNG có Phần II (p2 = [])',
-    n3 ? `Phần III ${n3} câu trả lời ngắn (đáp số)` : 'KHÔNG có Phần III (p3 = [])',
+    english
+      ? `phần TỰ LUẬN câu 36 – ${35 + n3} (${n3} câu: Word form 36–39, Sentence transformation 40–${35 + n3}) -> mảng "p3" ${n3} phần tử theo thứ tự câu 36, 37, …: chép NGUYÊN VĂN đáp án (từ / câu tiếng Anh, giữ dấu nháy, dấu phẩy); câu có nhiều đáp án chấp nhận thì ghép lại, ngăn bằng " | "`
+      : n3
+        ? `Phần III ${n3} câu trả lời ngắn (đáp số)`
+        : 'KHÔNG có Phần III (p3 = [])',
   ]
   return `Bạn đọc BẢNG ĐÁP ÁN của đề kiểm tra THPT (Việt Nam; có thể là môn Toán, Lịch sử, Tiếng Anh…). KHÔNG giải đề, CHỈ chép đáp án có sẵn. Sai một ô là cả lớp bị chấm sai, nên phải cực kì cẩn thận.
-Cần lấy: ${parts.join('; ')}. Bảng có thể ghi phần trắc nghiệm là "Phần I", "PHẦN 1", "Part A", "Trắc nghiệm"… Bỏ qua phần tự luận.
+Cần lấy: ${parts.join('; ')}. Bảng có thể ghi phần trắc nghiệm là "Phần I", "PHẦN 1", "Part A", "Trắc nghiệm"…${english ? ' Phần tự luận có thể ghi "Part B", "Writing", "Tự luận"; đáp án câu 1–35 vào p1, câu 36 trở đi vào p3.' : ' Bỏ qua phần tự luận.'}
 ${
   hasText
     ? `Kèm theo ảnh là LỚP CHỮ trích từ chính trang PDF đó (dấu " | " ngăn cách các ô bảng nằm cùng hàng). Lớp chữ chính xác tuyệt đối về kí tự: chép kí tự theo lớp chữ, dùng ảnh để hiểu bố cục bảng (ô nào thuộc câu nào, ý nào, mã đề nào).`
@@ -184,7 +211,7 @@ CÁCH XÁC ĐỊNH ĐÚNG Ô
 KIỂM TRA CHÉO (bắt buộc)
 - "p1_raw": chép NGUYÊN VĂN phần đáp án Phần I theo dạng "số câu + chữ cái", VD "1C 2D 3A ... ${n1}B" (ghép từ bảng nếu bảng tách hàng số câu và hàng đáp án).
 - "p2_raw": mảng ${n2} chuỗi, chuỗi thứ k chép NGUYÊN VĂN đáp án câu k Phần II kèm nhãn ý, VD "a) Đ b) S c) S d) Đ".
-- Ô bạn không chắc ≥ 95% đưa vào "uncertain" dạng "<mã đề>:P1.<câu>", "<mã đề>:P2.<câu><ý>", "<mã đề>:P3.<câu>".
+- Ô bạn không chắc ≥ 95% đưa vào "uncertain" dạng "<mã đề>:P1.<câu>", "<mã đề>:P2.<câu><ý>", ${english ? '"<mã đề>:B<số câu>" (câu tự luận, VD "501:B42")' : '"<mã đề>:P3.<câu>"'}.
 
 CHỈ TRẢ VỀ JSON: {"keys":[{"ma_de":"101","p1":["A",...${n1} phần tử],"p2":[["Đ","S","Đ","S"],...${n2} mảng],"p3":["-1,5",...${n3} phần tử],"p1_raw":"1A 2B ...","p2_raw":["a) Đ b) S c) Đ d) S",...]}],"uncertain":[],"ghi_chu":""}`
 }
@@ -323,9 +350,9 @@ export default async function handler(req: Req, res: Res) {
   const hasText = texts.some((t) => t.trim())
   const system =
     m === 'fields'
-      ? fieldsPrompt(body?.kind === 'class' ? 'class' : body?.kind === 'grid35' ? 'grid35' : 'school', body?.p3bubble === true ? 0 : n3, body?.p3bubble === true)
+      ? fieldsPrompt(body?.kind === 'class' ? 'class' : body?.kind === 'english' ? 'english' : 'school', body?.p3bubble === true ? 0 : n3, body?.p3bubble === true)
       : m === 'keytable'
-        ? keyTablePrompt(n1, n2, n3, hasText, images.length)
+        ? keyTablePrompt(n1, n2, n3, hasText, images.length, body?.kind === 'english')
         : systemPrompt(n1, n2, n3, m === 'key' ? 'key' : 'sheet')
 
   const geminiKey = env.GEMINI_API_KEY

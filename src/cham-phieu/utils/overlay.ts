@@ -7,10 +7,12 @@
  *  - Chưa có đáp án (chưa chọn mã đề): vòng XANH DƯƠNG = ô máy đọc được.
  *  - Phần III lưới tô: câu đúng -> vòng xanh quanh mọi ô học sinh tô; câu sai -> vòng đỏ quanh ô học sinh tô,
  *    vòng đỏ nét đứt ở ô của đáp án đúng (cột học sinh tô sai), nhãn "ĐA: …" ngay trên khối câu.
+ *  - Phiếu Tiếng Anh, Phần B: khung xanh / đỏ quanh từng câu tự luận + điểm câu ("0,25" / "0"), câu giáo viên chưa chấm khung cam;
+ *    ô điểm GV (Đ/S) máy đọc được khoanh xanh dương.
  * Vẽ theo bài làm HIỆN TẠI (kể cả ô giáo viên đã sửa tay), nên luôn khớp với bảng kết quả.
  */
 import type { CellId, OverlayGeo, PaperAnswers, PaperConfig } from './omr'
-import { paperShortEqual } from './omr'
+import { p3No, p3Point, paperShortEqual } from './omr'
 import { p3Canon, p3Placement } from './sheetTemplates'
 
 export const MARK = {
@@ -78,6 +80,13 @@ export function drawGrades(
 ) {
   for (const row of geo.rows) {
     if (row.part === 3) continue // Phần III lưới tô vẽ riêng bên dưới
+    if (row.part === 5) {
+      // ô điểm GV (phiếu Tiếng Anh): khoanh XANH DƯƠNG ô máy đọc được, CAM nếu tô không rõ
+      const lw = Math.max(2, row.r * 0.28)
+      if (row.chosen !== null && row.centers[row.chosen]) ring(ctx, row.centers[row.chosen].x, row.centers[row.chosen].y, row.r * 1.35, MARK.read, lw)
+      if (row.flagged) row.centers.forEach((p) => ring(ctx, p.x, p.y, row.r * 1.7, MARK.warn, lw))
+      continue
+    }
     if (row.part === 4) {
       // vùng tô SBD / Mã đề (phiếu chuẩn dạng trường): không chấm, chỉ khoanh XANH DƯƠNG ô máy đọc được (CAM nếu tô đúp/mờ)
       const lw = Math.max(2, row.r * 0.28)
@@ -108,6 +117,26 @@ export function drawGrades(
   }
   if (geo.p3Mode === 'grid') {
     drawP3Grid(ctx, geo, answers, key, flags, cfg)
+    return
+  }
+  // Phiếu Tiếng Anh: Phần B tự luận
+  if (cfg.sheet === 'english') {
+    for (const b of geo.p3) {
+      if (b.q > cfg.n3) continue
+      const i = b.q - 1
+      const id = `3.${b.q}`
+      const lw = Math.max(2, Math.min(b.h * 0.05, 5))
+      const pt = key ? p3Point(answers, key, i, cfg) : null
+      const color = flags[id] || (pt && !pt.graded) ? MARK.warn : !pt ? MARK.read : pt.ok ? MARK.ok : MARK.bad
+      ctx.save()
+      ctx.strokeStyle = color
+      ctx.lineWidth = lw
+      ctx.strokeRect(b.x - lw, b.y - lw, b.w + 2 * lw, b.h + 2 * lw)
+      ctx.restore()
+      const size = Math.max(12, Math.min(b.h * 0.42, 26))
+      if (pt?.graded) label(ctx, `${p3No(cfg, i)}: ${String(Math.round(pt.pts * 100) / 100).replace('.', ',')}đ${pt.byTeacher ? ' (GV)' : ''}`, b.x + b.w - 2, b.y + size * 0.75, size, color, 'right')
+      else if (pt) label(ctx, `${p3No(cfg, i)}: chưa chấm`, b.x + b.w - 2, b.y + size * 0.75, size, MARK.warn, 'right')
+    }
     return
   }
   // Phần III (phiếu lớp có ô ghi đáp số)

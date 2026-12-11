@@ -10,9 +10,17 @@ import type { ClassLayout, ClassCounts } from './sheetTemplates'
 import type { PaperConfig } from './omr'
 import { DEFAULT_HEADER, SF_BLOCK_MM, schoolFormBlockSvg, schoolFormPageSvg } from './schoolForm'
 import type { SheetHeader } from './schoolForm'
+import { englishLayout } from './englishSheet'
 
 /** Mẫu "Phiếu chuẩn dạng trường" (không import omr.ts để tránh vòng phụ thuộc) */
 const schoolForm = (cfg: PaperConfig) => cfg.sheet === 'class' && cfg.form === 'school'
+/** Phiếu Tiếng Anh (35 trắc nghiệm + 12 tự luận) */
+const english = (cfg: PaperConfig) => cfg.sheet === 'english'
+
+/** Mẫu phiếu do web tạo (in / tải được): phiếu lớp, phiếu chuẩn dạng trường, phiếu Tiếng Anh */
+export function isPrintable(cfg: PaperConfig): boolean {
+  return cfg.sheet === 'class' || cfg.sheet === 'english'
+}
 
 /** Tiêu đề mặc định của phiếu chuẩn dạng trường: kỳ thi = tên đợt chấm */
 export function headerFor(title: string, h?: Partial<SheetHeader>): SheetHeader {
@@ -27,6 +35,7 @@ function countsOf(cfg: PaperConfig): ClassCounts {
 }
 
 function layoutOf(cfg: PaperConfig): ClassLayout {
+  if (english(cfg)) return englishLayout()
   return classLayout(countsOf(cfg), cfg.paper, cfg.bigBubbles)
 }
 
@@ -82,8 +91,9 @@ html, body { margin: 0; padding: 0; background: #6b7280; -webkit-print-color-adj
 @media print { html, body { background: #fff } .page { margin: 0; box-shadow: none; page-break-after: always } .note { display: none } }
 </style></head><body>
 <div class="note"><b>Khi in:</b> khổ giấy A4, tỉ lệ 100% (Actual size / Không co giãn), lề = Không. Có thể chọn máy in "Lưu dưới dạng PDF" để giữ file và photo.
-${l?.size === 'A5' ? 'Mỗi tờ A4 có 2 phiếu — cắt theo đường kẻ ✂.' : ''} Giữ nguyên các ô vuông đen ở góc${sf ? ' và trong khung (10 ô)' : p3IsGrid(countsOf(cfg)) ? ' và ở hai mép giấy ngang Phần III' : ''} (máy dùng để định vị khi quét).
-${!sf && p3IsGrid(countsOf(cfg)) ? '<br><b>Phần III:</b> học sinh tô kín ô bằng bút chì 2B hoặc bút mực đen, mỗi cột tô đúng một ô (dấu −, dấu phẩy hoặc chữ số), ghép từ trái sang phải; ô vuông trên cùng chỉ để ghi nháp, máy không đọc.' : ''}</div>
+${l?.size === 'A5' ? 'Mỗi tờ A4 có 2 phiếu — cắt theo đường kẻ ✂.' : ''} Giữ nguyên các ô vuông đen ở góc${sf ? ' và trong khung (10 ô)' : english(cfg) ? ' và ở hai mép giấy ngang Phần B' : p3IsGrid(countsOf(cfg)) ? ' và ở hai mép giấy ngang Phần III' : ''} (máy dùng để định vị khi quét).
+${!sf && !english(cfg) && p3IsGrid(countsOf(cfg)) ? '<br><b>Phần III:</b> học sinh tô kín ô bằng bút chì 2B hoặc bút mực đen, mỗi cột tô đúng một ô (dấu −, dấu phẩy hoặc chữ số), ghép từ trái sang phải; ô vuông trên cùng chỉ để ghi nháp, máy không đọc.' : ''}
+${english(cfg) ? '<br><b>Phiếu Tiếng Anh:</b> học sinh ghi + tô Số báo danh, Mã đề (3 chữ số); Phần A tô ô; Phần B viết chữ in rõ ràng trong ô / trên dòng kẻ. <b>Chấm tay trên giấy:</b> giáo viên đánh dấu ✓ (hoặc tô) vào ô Đ (đúng) hoặc ô S (sai) ở cột "GV chấm", bút đỏ hay bút đen đều được — máy quét tự cộng điểm.' : ''}</div>
 <div class="page">${page}</div>
 <script>window.onload = () => setTimeout(() => window.print(), 300)</script>
 </body></html>`
@@ -188,7 +198,7 @@ export async function downloadSheetPdf(cfg: PaperConfig, title: string, header?:
     }
   }
   if (!jpg) throw err instanceof Error ? err : new Error('Không tạo được file PDF.')
-  saveBlob(jpegToPdf(jpg, title), `Phieu_tra_loi_${fileBase(title)}${schoolForm(cfg) ? '_chuan_truong' : ''}.pdf`)
+  saveBlob(jpegToPdf(jpg, title), `Phieu_tra_loi_${fileBase(title)}${schoolForm(cfg) ? '_chuan_truong' : english(cfg) ? '_tieng_anh' : ''}.pdf`)
 }
 
 function saveBlob(blob: Blob, name: string) {
@@ -210,7 +220,7 @@ function saveBlob(blob: Blob, name: string) {
  * Tiêu đề nằm trong bảng có CHIỀU CAO HÀNG CỐ ĐỊNH, lề trang cố định -> gõ thêm chữ không đẩy lệch / tràn khung chấm.
  */
 export async function downloadSheetDocx(cfg: PaperConfig, title: string, header?: Partial<SheetHeader>): Promise<void> {
-  if (cfg.sheet !== 'class') throw new Error('Phiếu in sẵn (của trường / 35 câu) không do web tạo nên không có file Word.')
+  if (!isPrintable(cfg)) throw new Error('Phiếu in sẵn của trường không do web tạo nên không có file Word.')
   const sf = schoolForm(cfg)
   const svg = sf ? schoolFormBlockSvg() : sheetPageSvg(cfg, title)
   const [wMm, hMm] = sf ? [SF_BLOCK_MM.w, SF_BLOCK_MM.h] : [210, 297]
@@ -232,5 +242,5 @@ export async function downloadSheetDocx(cfg: PaperConfig, title: string, header?
   }
   const h = headerFor(title, header)
   const blob = await mod.buildClassSheetDocx(png.bytes, h.truong, h.kyThi)
-  saveBlob(blob, `Phieu_tra_loi_${fileBase(title)}.docx`)
+  saveBlob(blob, `Phieu_tra_loi_${fileBase(title)}${english(cfg) ? '_tieng_anh' : ''}.docx`)
 }
