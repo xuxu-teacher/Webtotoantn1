@@ -91,16 +91,6 @@ export const MODULES: AppModule[] = [
     keywords: ['thi thử', 'thi online', 'luyện thi', 'phòng thi', 'đề thi', 'thithu', 'xuxu', 'đa môn'],
   },
   {
-    id: 'thi-anh',
-    title: 'Thi thử Tiếng Anh trực tuyến',
-    desc: 'Đề chuẩn THPT (trắc nghiệm + tự luận): tải đề Word, xem trước, link/QR làm bài, chấm tự động và phúc khảo.',
-    path: '/thi-anh',
-    group: 'kiem-tra',
-    icon: 'clock',
-    status: 'ready',
-    keywords: ['tiếng anh', 'english', 'thi thử', 'thi online', 'đề thi', 'viết lại câu', 'chia dạng từ', 'đọc hiểu'],
-  },
-  {
     id: 'bang-giang',
     title: 'Bảng viết đa năng',
     desc: 'Sổ tay viết tay (trước là NoteRenderer): nét mượt, 5 nấc độ dày, hình học, đồ thị, máy tính bố cục fx-580VN X.',
