@@ -7,17 +7,21 @@ import './shell/theme.css';
 import { AuthProvider } from './cham-phieu/auth';
 import { FullPage, Loading, RequireTeacher, RootGate } from './shell/AppShell';
 import Dashboard from './shell/Dashboard';
+import UpdateBanner from './shell/useAppUpdate';
 
 // Phần Chấm phiếu chỉ tải khi mở /cham-phieu — các trang khác không nặng thêm
 const PaperApp = lazy(() => import('./cham-phieu/PaperApp'));
 const KhbdStudio = lazy(() => import('./khbd/KhbdStudio'));
 const ThiThuApp = lazy(() => import('./thithu/ThiThuApp'));
 const StudentApp = lazy(() => import('./thithu/StudentApp'));
+const ThiAnhApp = lazy(() => import('./thithu-anh/ThiAnhApp'));
+const EngStudent = lazy(() => import('./thithu-anh/EngStudent'));
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <BrowserRouter>
       <AuthProvider>
+        <UpdateBanner />
         <Routes>
           <Route
             path="/"
@@ -57,6 +61,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                 </Suspense>
               }
             />
+            <Route
+              path="/thi-anh/*"
+              element={
+                <Suspense fallback={<Loading />}>
+                  <ThiAnhApp />
+                </Suspense>
+              }
+            />
           </Route>
           {/* Học sinh vào phòng thi bằng mã — KHÔNG cần đăng nhập */}
           {['/thi', '/thi/:code'].map((p) => (
@@ -70,6 +82,15 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
               }
             />
           ))}
+          {/* Học sinh làm đề Tiếng Anh bằng link ngắn /de/<slug> — KHÔNG cần đăng nhập */}
+          <Route
+            path="/de/:slug"
+            element={
+              <Suspense fallback={<Loading />}>
+                <EngStudent />
+              </Suspense>
+            }
+          />
           <Route path="/noterenderer" element={<FullPage to="/bang-giang/" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

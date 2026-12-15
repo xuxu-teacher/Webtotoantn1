@@ -225,3 +225,14 @@ Nếu server của bạn có domain khác hoặc cần thêm xác thực, sửa
 - Cho phép chọn nhiều mẫu khung KHBD khác nhau theo cấp học (Tiểu học/THCS/THPT).
 - Thêm xử lý ảnh chèn trong giáo án gốc (hiện tại `docxParser.ts` bỏ qua ảnh, chỉ giữ
   văn bản + công thức).
+
+## Thi thử Tiếng Anh trực tuyến (`src/thithu-anh`)
+
+Đề chuẩn THPT: Phần A (phát âm, trọng âm, ngữ pháp – từ vựng, sắp xếp, đọc điền, đọc hiểu) + Phần B (chia dạng từ, viết lại câu).
+
+- Giáo viên: `/thi-anh` — tải đề `.docx` (kéo thả), xem trước, sửa đáp án, cài phòng thi, xuất bản link ngắn `/de/<slug>` + mã QR; `/thi-anh/<id>/ket-qua` — bài nộp, phúc khảo từng câu, xuất Excel.
+- Học sinh: `/de/<slug>` — không cần đăng nhập.
+- File mẫu cho giáo viên: `public/mau/De_mau_Tieng_Anh_chuan.docx` (sinh bằng `python3 scripts/make_de_mau_tieng_anh.py`).
+- Bộ đọc Word: `src/thithu-anh/parser.ts` (hàm thuần trên `word/document.xml`, giữ `<u> <b> <i>`).
+- **Cần chạy** `supabase/schema_thi_anh.sql` trong Supabase (SQL Editor) sau `schema_cham_phieu.sql`. Chấm điểm chạy trên máy chủ (hàm `eng_*`): chuẩn hoá hoa/thường, khoảng trắng, dấu câu, viết tắt (don't = do not, can't = cannot, he's = he is/has…), nhiều đáp án ngăn bằng `|`, so khớp gần đúng (Levenshtein / đảo trật tự từ) → gắn cờ "cần xem lại".
+- Thêm phụ thuộc `qrcode` (tạo mã QR) — chạy `npm install` sau khi kéo code.
