@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { createExam, deleteExam, duplicateExam, listExams, roomLink } from './api'
 import { SUBJECTS, subjectOf } from './subjects'
 import type { Exam } from './types'
+import { examLink, listExams as listEngExams } from '../thithu-anh/api'
+import type { EngExam } from '../thithu-anh/types'
 import { PART_NAMES, PART_ORDER } from './types'
 
 const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase()
@@ -19,6 +21,11 @@ export default function ExamList() {
   const [fGrade, setFGrade] = useState(0)
   const [q, setQ] = useState('')
   const [copied, setCopied] = useState('')
+  // Đề Tiếng Anh (phân hệ riêng /thi-anh) gộp chung vào danh sách đa môn
+  const [engExams, setEngExams] = useState<EngExam[]>([])
+  useEffect(() => {
+    listEngExams().then(setEngExams).catch(() => setEngExams([]))
+  }, [])
 
   const load = () =>
     listExams()
@@ -40,7 +47,13 @@ export default function ExamList() {
   )
 
   const preset = subjectOf(subject)
+  const engShown = engExams.filter((e) => (!fSubj || fSubj === 'anh') && !fGrade && (!q || fold(`${e.title} ${e.slug || ''}`).includes(fold(q))))
   async function create() {
+    // Môn Tiếng Anh dùng đề chuẩn THPT (Phần A + Phần B, tải file Word) ở phân hệ riêng
+    if (subject === 'anh') {
+      nav('/thi-anh')
+      return
+    }
     setBusy(true)
     setErr('')
     try {
@@ -109,9 +122,17 @@ export default function ExamList() {
             </select>
           </label>
           <button className="b" onClick={create} disabled={busy}>
-            {busy ? 'Đang tạo…' : '+ Tạo đề'}
+            {busy ? 'Đang tạo…' : subject === 'anh' ? 'Soạn đề Tiếng Anh →' : '+ Tạo đề'}
           </button>
         </div>
+        {subject === 'anh' ? (
+          <p className="muted" style={{ margin: '10px 0 0' }}>
+            Môn Tiếng Anh dùng đề chuẩn THPT 2 phần: Phần A trắc nghiệm (phát âm, trọng âm, ngữ pháp – từ vựng, sắp xếp, đọc điền, đọc hiểu) + Phần B tự luận (chia dạng từ, viết lại câu). Bấm “Soạn đề Tiếng Anh” để tải đề Word lên, xem trước và lấy link/QR.{' '}
+            <a href="/mau/De_mau_Tieng_Anh_chuan.docx" download="De_mau_Tieng_Anh_chuan.docx">
+              ⬇ Tải file Word mẫu Tiếng Anh (.docx)
+            </a>
+          </p>
+        ) : (
         <p className="muted" style={{ margin: '10px 0 0' }}>
           Cấu trúc mặc định {preset.name}:{' '}
           {PART_ORDER.filter((p) => preset.parts[p])
@@ -122,6 +143,7 @@ export default function ExamList() {
             ⬇ Tải file Word mẫu chuẩn (.docx)
           </a>
         </p>
+        )}
       </div>
 
       {err && <div className="err">{err}</div>}
@@ -132,7 +154,7 @@ export default function ExamList() {
           <button className={`chip ${!fSubj ? 'on' : ''}`} onClick={() => setFSubj('')}>
             Tất cả môn
           </button>
-          {SUBJECTS.filter((s) => (exams || []).some((e) => e.subject === s.id)).map((s) => (
+          {SUBJECTS.filter((s) => (exams || []).some((e) => e.subject === s.id) || (s.id === 'anh' && engExams.length > 0)).map((s) => (
             <button key={s.id} className={`chip ${fSubj === s.id ? 'on' : ''}`} onClick={() => setFSubj(fSubj === s.id ? '' : s.id)}>
               {s.short}
             </button>
@@ -152,12 +174,56 @@ export default function ExamList() {
         <p className="muted" style={{ marginTop: 18 }}>
           Đang tải…
         </p>
-      ) : shown.length === 0 ? (
+      ) : shown.length === 0 && engShown.length === 0 ? (
         <p className="muted" style={{ marginTop: 18 }}>
           {exams.length ? 'Không có đề khớp bộ lọc.' : 'Chưa có đề nào — tạo đề đầu tiên ở trên.'}
         </p>
       ) : (
         <div className="grid">
+          {engShown.map((e) => {
+            const total = e.questions.reduce((a, x) => a + (+x.points || 0), 0)
+            return (
+              <div key={`eng-${e.id}`} className="card ex">
+                <div className="row">
+                  <span className="subj" style={{ color: '#dc2626' }}>
+                    <i style={{ background: '#dc2626' }} />
+                    Tiếng Anh · đề chuẩn THPT
+                  </span>
+                  <span className="grow" />
+                  <span className={`tag ${e.is_open ? '' : 'off'}`}>{e.is_open ? 'Đang mở' : 'Đóng'}</span>
+                </div>
+                <h3>{e.title}</h3>
+                <div className="muted">
+                  {e.questions.length} câu · {String(Math.round(total * 100) / 100).replace('.', ',')} điểm · {e.duration_min} phút
+                </div>
+                {e.slug && (
+                  <div className="row">
+                    <span className="muted">Link</span>
+                    <span className="code" style={{ fontSize: 14 }}>/de/{e.slug}</span>
+                    <button
+                      className="b g sm"
+                      onClick={() =>
+                        navigator.clipboard?.writeText(examLink(e.slug!)).then(() => {
+                          setCopied(e.slug!)
+                          setTimeout(() => setCopied(''), 1500)
+                        })
+                      }
+                    >
+                      {copied === e.slug ? 'Đã chép ✓' : 'Chép link'}
+                    </button>
+                  </div>
+                )}
+                <div className="row" style={{ marginTop: 4 }}>
+                  <Link className="b sm" to={`/thi-anh/${e.id}`}>
+                    Soạn đề
+                  </Link>
+                  <Link className="b s sm" to={`/thi-anh/${e.id}/ket-qua`}>
+                    Kết quả
+                  </Link>
+                </div>
+              </div>
+            )
+          })}
           {shown.map((e) => {
             const s = subjectOf(e.subject)
             const total = e.questions.reduce((a, x) => a + (+x.points || 0), 0)
