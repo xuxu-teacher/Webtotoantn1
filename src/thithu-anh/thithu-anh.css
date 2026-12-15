@@ -1,0 +1,433 @@
+/* ===================== THI THỬ TIẾNG ANH (tiền tố .ea-) ===================== */
+.ea-paper {
+  font-family: var(--ds-font, system-ui, sans-serif);
+  color: var(--ds-ink, #0f172a);
+  font-size: 16px;
+  line-height: 1.55;
+}
+.ea-part {
+  font-size: 17px !important;
+  margin: 26px 0 6px !important;
+  padding: 8px 12px;
+  background: var(--ds-mint-50, #ecfdf5);
+  border-left: 4px solid var(--ds-emerald-700, #047857);
+  border-radius: 6px;
+}
+.ea-part small {
+  font-weight: 500;
+  color: var(--ds-ink-3, #64748b);
+}
+.ea-group {
+  margin-bottom: 22px;
+}
+.ea-instr {
+  font-weight: 700;
+  margin: 12px 0 10px;
+}
+.ea-instr:empty {
+  display: none;
+}
+
+/* split-view: đoạn văn cố định bên trái, câu hỏi cuộn bên phải */
+.ea-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.ea-pass {
+  position: sticky;
+  top: var(--ea-top, 78px);
+  max-height: calc(100vh - var(--ea-top, 78px) - 16px);
+  overflow: auto;
+  padding: 16px 18px;
+  background: #fffdf7;
+}
+.ea-sheet {
+  --ea-top: 12px;
+}
+.ea-ptitle {
+  text-align: center;
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.ea-ptext p {
+  margin: 0 0 10px;
+  text-align: justify;
+}
+.ea-blank {
+  font-weight: 700;
+  color: var(--ds-emerald-700, #047857);
+  white-space: nowrap;
+}
+.ea-src {
+  font-style: italic;
+  color: var(--ds-ink-3, #64748b);
+  font-size: 14px;
+}
+@media (max-width: 900px) {
+  .ea-split {
+    grid-template-columns: 1fr;
+  }
+  .ea-pass {
+    position: static;
+    max-height: 46vh;
+  }
+}
+
+/* câu hỏi */
+.ea-qs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ea-q {
+  background: #fff;
+  border: 1px solid var(--ds-line, #e2e8f0);
+  border-radius: 12px;
+  padding: 12px 14px;
+  scroll-margin-top: 90px;
+}
+.ea-q.flag {
+  border-color: #fb923c;
+  box-shadow: 0 0 0 2px #ffedd5;
+}
+.ea-q.st-ok {
+  border-color: #86efac;
+  background: #f7fef9;
+}
+.ea-q.st-no,
+.ea-q.st-blank {
+  border-color: #fca5a5;
+  background: #fffafa;
+}
+.ea-q.st-review,
+.ea-q.st-half {
+  border-color: #fcd34d;
+  background: #fffdf3;
+}
+.ea-qh {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+  color: var(--ds-emerald-700, #047857);
+}
+.ea-flagb {
+  margin-left: auto;
+  border: 1px solid var(--ds-line-strong, #cbd5e1);
+  background: #fff;
+  border-radius: 8px;
+  font: 600 12.5px var(--ds-font, system-ui);
+  padding: 3px 9px;
+  cursor: pointer;
+  color: #64748b;
+}
+.ea-flagb.on {
+  background: #ffedd5;
+  border-color: #fb923c;
+  color: #9a3412;
+}
+.ea-badge {
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+}
+.ea-badge.ok {
+  background: #dcfce7;
+  color: #166534;
+}
+.ea-badge.no,
+.ea-badge.blank {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.ea-badge.review,
+.ea-badge.half {
+  background: #fef3c7;
+  color: #92400e;
+}
+.ea-stem {
+  margin: 2px 0 8px;
+}
+.ea-arr {
+  margin: 4px 0 8px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+.ea-line {
+  margin: 2px 0;
+}
+.ea-open {
+  font-style: normal;
+  margin: 2px 0;
+}
+.ea-opts {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: 1fr;
+}
+.ea-opts.short {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 700px) {
+  .ea-opts.short {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ea-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  text-align: left;
+  border: 1.5px solid var(--ds-line-strong, #cbd5e1);
+  background: #fff;
+  border-radius: 10px;
+  padding: 8px 11px;
+  font: 15.5px/1.45 var(--ds-font, system-ui);
+  color: inherit;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+.ea-opt:hover:not(:disabled) {
+  border-color: var(--ds-emerald-300, #6ee7b7);
+  background: var(--ds-mint-50, #ecfdf5);
+}
+.ea-opt:disabled {
+  cursor: default;
+}
+.ea-opt .L {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #f1f5f9;
+  font-weight: 700;
+  font-size: 13px;
+}
+.ea-opt.on {
+  border-color: var(--ds-emerald-700, #047857);
+  background: var(--ds-mint-50, #ecfdf5);
+}
+.ea-opt.on .L {
+  background: var(--ds-emerald-700, #047857);
+  color: #fff;
+}
+.ea-opt.key {
+  border-color: #16a34a;
+  background: #dcfce7;
+}
+.ea-opt.key .L {
+  background: #16a34a;
+  color: #fff;
+}
+.ea-opt.bad {
+  border-color: #dc2626;
+  background: #fee2e2;
+}
+.ea-opt.bad .L {
+  background: #dc2626;
+  color: #fff;
+}
+
+/* Phần B */
+.ea-inline {
+  width: 11em;
+  max-width: 100%;
+  font-weight: 600;
+  border-bottom: 2px solid var(--ds-emerald-700, #047857) !important;
+  border-radius: 6px !important;
+}
+.ea-cue {
+  margin-left: 4px;
+}
+.ea-req {
+  font-style: italic;
+  margin: 0 0 6px;
+  color: #475569;
+}
+.ea-rwline {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ea-rwline textarea {
+  flex: 1 1 260px;
+  min-width: 0;
+  resize: vertical;
+}
+.ea-arrow {
+  font-weight: 800;
+  color: var(--ds-emerald-700, #047857);
+  line-height: 36px;
+}
+.ea-lead {
+  font-weight: 600;
+  line-height: 36px;
+}
+.ea-tail {
+  font-weight: 700;
+  line-height: 36px;
+}
+.ea-key {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 14.5px;
+}
+.ea-mine {
+  color: #1d4ed8;
+}
+.ea-note {
+  margin-top: 4px;
+  color: #92400e;
+}
+.ea-expl {
+  margin-top: 4px;
+  color: #334155;
+}
+
+/* vào thi / phiếu điểm */
+.ea-lobby {
+  max-width: 560px;
+  margin: 24px auto;
+}
+.ea-head {
+  text-align: center;
+  line-height: 1.5;
+}
+.ea-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.ea-info > div {
+  background: #f8fafc;
+  border-radius: 10px;
+  padding: 8px 10px;
+  text-align: center;
+}
+.ea-info span {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+}
+.ea-info b {
+  font-size: 17px;
+}
+.ea-result .big small {
+  font-size: 0.5em;
+  color: #64748b;
+}
+
+/* giáo viên: bố cục soạn đề */
+.ea-ed {
+  display: grid;
+  grid-template-columns: 330px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 12px;
+}
+.ea-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+@media (max-width: 1000px) {
+  .ea-ed {
+    grid-template-columns: 1fr;
+  }
+}
+.ea-sheet {
+  padding: 18px 22px;
+}
+.ea-head2 {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.ea-edit {
+  margin-top: 8px;
+  border: 1px dashed var(--ds-line-strong, #cbd5e1);
+  border-radius: 10px;
+  padding: 6px 10px;
+  background: #fcfcfd;
+}
+.ea-edit.warn {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+.ea-edit > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13.5px;
+  color: var(--ds-emerald-700, #047857);
+}
+.ea-edit[open] > summary {
+  margin-bottom: 8px;
+}
+.ea-optedit .row {
+  margin: 4px 0;
+}
+.ea-share {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ea-share input {
+  width: 100%;
+}
+.ea-drop {
+  margin-top: 10px;
+  border: 2px dashed var(--ds-emerald-300, #6ee7b7);
+  border-radius: 12px;
+  padding: 26px 12px;
+  text-align: center;
+  color: var(--ds-emerald-700, #047857);
+  font-weight: 600;
+  cursor: pointer;
+  background: #f7fffb;
+}
+.ea-drop.over {
+  background: var(--ds-mint-50, #ecfdf5);
+  border-color: var(--ds-emerald-700, #047857);
+}
+
+/* kết quả / phúc khảo */
+.ea-detail {
+  width: min(860px, 100%);
+  max-height: 92vh;
+  overflow: auto;
+}
+.ea-drow {
+  border: 1px solid var(--ds-line, #e2e8f0);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.ea-drow.rv {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+.ea-dqa {
+  margin: 6px 0;
+}
+.ea-dstem {
+  margin-bottom: 4px;
+}
+.ea-ovr {
+  margin-top: 8px;
+}
