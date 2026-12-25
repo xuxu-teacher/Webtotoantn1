@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx'
 import '../thithu/thithu.css'
 import './thithu-anh.css'
 import { Html } from './ExamPaper'
-import { deleteAttempt, fmt, getExam, listAttempts, overrideScore, regradeExam } from './api'
+import { codeOf, collectOverdue, deleteAttempt, fmt, getExam, listAttempts, overrideScore, regradeExam, reopenAttempt } from './api'
 import type { EngAttempt, EngExam, EngQuestion } from './types'
 import { KIND_NAMES } from './types'
 
@@ -21,6 +21,7 @@ export default function EngResults() {
   const [open, setOpen] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [onlyReview, setOnlyReview] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   const load = () =>
     Promise.all([getExam(id), listAttempts(id)])
@@ -32,6 +33,14 @@ export default function EngResults() {
   useEffect(() => {
     load()
   }, [id])
+
+  // đang có học sinh làm bài: tự làm mới mỗi 20 giây
+  const live = !!exam?.is_open || !!rows?.some((a) => !a.submitted_at)
+  useEffect(() => {
+    if (!live) return
+    const t = setInterval(() => document.visibilityState === 'visible' && listAttempts(id).then(setRows).catch(() => {}), 20000)
+    return () => clearInterval(t)
+  }, [live, id])
 
   const done = useMemo(() => (rows || []).filter((a) => a.submitted_at), [rows])
   const shown = useMemo(
@@ -90,6 +99,42 @@ export default function EngResults() {
     }
   }
 
+  const isLate = (a: EngAttempt) => Date.now() > +new Date(a.deadline) + 120000
+  const doing = rows.filter((a) => !a.submitted_at)
+  const late = doing.filter(isLate).length
+  const dup = new Map<string, number>()
+  for (const a of rows) {
+    const k = `${a.student_name}|${a.class_name}`.normalize('NFC').toLowerCase().replace(/\s+/g, ' ')
+    dup.set(k, (dup.get(k) || 0) + 1)
+  }
+  const nDup = [...dup.values()].filter((n) => n > 1).length
+
+  async function collect() {
+    setBusy(true)
+    setErr('')
+    try {
+      const n = await collectOverdue(id)
+      setMsg(`Đã thu và chấm ${n} bài quá giờ.`)
+      await load()
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+    setBusy(false)
+  }
+  async function reopen(a: EngAttempt) {
+    const v = prompt(`Cho ${a.student_name} làm tiếp trong bao nhiêu phút kể từ bây giờ?${a.submitted_at ? '\n(Bài đã nộp sẽ được mở lại, câu trả lời giữ nguyên.)' : ''}`, '10')
+    if (v === null) return
+    setErr('')
+    try {
+      await reopenAttempt(a.id, Math.round(+v))
+      setMsg(`Đã mở lại bài của ${a.student_name}. Học sinh tải lại link đề trên máy cũ, hoặc nhập mã làm tiếp ${codeOf(a.token)} trên máy khác.`)
+      setOpen(null)
+      await load()
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+  }
+
   const cur = rows.find((a) => a.id === open)
   return (
     <div className="tt ea">
@@ -116,6 +161,53 @@ export default function EngResults() {
         <div className="stat"><b>{scores.length ? fmt(Math.min(...scores)) : '—'}</b><span>thấp nhất</span></div>
         <div className="stat"><b style={{ color: pending ? '#b45309' : undefined }}>{pending}</b><span>câu chờ xem lại</span></div>
       </div>
+
+      {doing.length > 0 && (
+        <div className="card scroll" style={{ marginTop: 12 }}>
+          <div className="row">
+            <h2 style={{ margin: 0 }}>Chưa nộp ({doing.length})</h2>
+            <span className="grow" />
+            {late > 0 && (
+              <button className="b sm" onClick={collect} disabled={busy}>
+                {busy ? 'Đang thu…' : `Thu ${late} bài quá giờ`}
+              </button>
+            )}
+          </div>
+          <p className="muted" style={{ margin: '6px 0' }}>
+            Học sinh đổi máy hoặc mất bài đang làm: đọc cho em "mã làm tiếp" để mở lại đúng bài cũ. Không cần vào thi lại từ đầu.
+          </p>
+          <table className="tb">
+            <thead>
+              <tr>
+                <th>Họ và tên</th>
+                <th>Lớp</th>
+                <th>Bắt đầu</th>
+                <th>Đã trả lời</th>
+                <th>Tình trạng</th>
+                <th>Mã làm tiếp</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {doing.map((a) => (
+                <tr key={a.id}>
+                  <td><b>{a.student_name}</b></td>
+                  <td>{a.class_name}</td>
+                  <td>{new Date(a.started_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</td>
+                  <td>{Object.keys(a.answers || {}).length}/{exam.questions.length}</td>
+                  <td>{isLate(a) ? <span className="tag rv">Quá giờ, chưa nộp</span> : <span className="tag">Còn {Math.max(0, Math.ceil((+new Date(a.deadline) - Date.now()) / 60000))} phút</span>}</td>
+                  <td><span className="code">{codeOf(a.token)}</span></td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <button className="b s sm" onClick={() => reopen(a)}>Cộng giờ</button>{' '}
+                    <button className="b g sm" style={{ color: 'var(--ds-danger)' }} onClick={() => del(a)}>Xoá</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {nDup > 0 && <div className="warn">Có {nDup} học sinh vào thi nhiều hơn một lượt — kiểm tra trước khi lấy điểm.</div>}
 
       <div className="row" style={{ margin: '12px 0' }}>
         <input type="text" placeholder="Tìm theo tên / lớp / SBD…" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 280 }} />
@@ -182,6 +274,7 @@ export default function EngResults() {
           a={cur}
           onClose={() => setOpen(null)}
           onDelete={() => del(cur)}
+          onReopen={() => reopen(cur)}
           onChange={(patch) => setRows((r) => (r || []).map((x) => (x.id === cur.id ? { ...x, ...patch } : x)))}
         />
       )}
@@ -189,7 +282,7 @@ export default function EngResults() {
   )
 }
 
-function Detail({ exam, a, onClose, onDelete, onChange }: { exam: EngExam; a: EngAttempt; onClose: () => void; onDelete: () => void; onChange: (p: Partial<EngAttempt>) => void }) {
+function Detail({ exam, a, onClose, onDelete, onReopen, onChange }: { onReopen: () => void; exam: EngExam; a: EngAttempt; onClose: () => void; onDelete: () => void; onChange: (p: Partial<EngAttempt>) => void }) {
   const [showA, setShowA] = useState(false)
   const [err, setErr] = useState('')
   const list = exam.questions.filter((q) => showA || q.part === 'B' || a.detail?.[q.id]?.st === 'review')
@@ -220,6 +313,7 @@ function Detail({ exam, a, onClose, onDelete, onChange }: { exam: EngExam; a: En
         </div>
         <div className="row" style={{ marginTop: 12 }}>
           <button className="b d sm" onClick={onDelete}>Xoá bài làm này</button>
+          <button className="b s sm" onClick={onReopen}>Cho làm tiếp</button>
           <span className="grow" />
           <button className="b" onClick={onClose}>Xong</button>
         </div>

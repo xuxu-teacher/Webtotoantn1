@@ -48,6 +48,10 @@ create table if not exists eng_attempts (
   tab_switches int not null default 0
 );
 create index if not exists eng_attempts_exam_idx on eng_attempts (exam_id, submitted_at);
+-- Bản cập nhật 25/12/2026: mã lần bấm "Bắt đầu" của máy học sinh. Mạng chập chờn làm mất phản hồi thì bấm lại vẫn nhận ĐÚNG lượt cũ,
+-- không sinh lượt "ma" và không bị trừ mất lượt làm bài.
+alter table eng_attempts add column if not exists client_key text;
+create unique index if not exists eng_attempts_client_idx on eng_attempts (exam_id, client_key) where client_key is not null;
 
 -- ---------- RLS ----------
 alter table eng_exams enable row level security;
@@ -115,7 +119,8 @@ $$;
 
 -- Chấm một câu. Trả về {s: điểm, st: 'ok' | 'no' | 'blank' | 'review'}
 --  review = viết gần đúng (sai chính tả nhẹ / đảo trật tự từ) → 0 điểm tạm thời, cờ "Cần giáo viên xem lại".
-create or replace function eng_score_q(q jsonb, ans text) returns jsonb language plpgsql immutable as $$
+-- search_path có cả "extensions": levenshtein (fuzzystrmatch) nằm ở public hay extensions đều chạy được khi nộp bài.
+create or replace function eng_score_q(q jsonb, ans text) returns jsonb language plpgsql immutable set search_path = public, extensions as $$
 declare
   pts numeric := coalesce((q->>'points')::numeric, 0);
   kind text := q->>'kind';
@@ -186,7 +191,7 @@ create or replace function eng_paper(e eng_exams) returns jsonb language sql sta
     'settings', e.settings - 'open_at' - 'close_at',
     'groups', e.groups,
     'questions', coalesce((
-      select jsonb_agg(q - 'correct' - 'answers' - 'explanation_html' order by idx)
+      select jsonb_agg(q - 'correct' - 'answers' - 'explanation_html' - 'review' - 'review_note' order by idx)
       from jsonb_array_elements(e.questions) with ordinality as qq(q, idx)
     ), '[]'::jsonb)
   )
@@ -209,27 +214,49 @@ begin
   );
 end $$;
 
-create or replace function eng_start(p_slug text, p_name text, p_class text, p_sbd text default '') returns jsonb
+-- Chuẩn hoá họ tên / lớp để đếm lượt: không phân biệt hoa thường, khoảng trắng thừa, kiểu gõ dấu
+create or replace function eng_who(p_name text, p_class text) returns text language sql immutable as $$
+  select lower(btrim(regexp_replace(normalize(coalesce(p_name, ''), NFC), '[[:space:]]+', ' ', 'g'))) || '|' ||
+         lower(regexp_replace(normalize(coalesce(p_class, ''), NFC), '[[:space:]./-]+', '', 'g'))
+$$;
+
+drop function if exists eng_start(text, text, text, text);
+create or replace function eng_start(p_slug text, p_name text, p_class text, p_sbd text default '', p_client text default null) returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
-declare e eng_exams; a eng_attempts; dl timestamptz; maxa int; used int;
+declare e eng_exams; a eng_attempts; dl timestamptz; maxa int; used int; ck text := left(nullif(btrim(p_client), ''), 64);
 begin
   select * into e from eng_exams where slug = lower(trim(p_slug));
   if not found then raise exception 'Không có đề thi với link này.'; end if;
+  -- cùng một lần bấm "Bắt đầu" (gửi lại vì rớt mạng) → trả lại đúng lượt đã tạo
+  if ck is not null then
+    perform pg_advisory_xact_lock(hashtextextended(e.id::text || ck, 1));
+    select * into a from eng_attempts where exam_id = e.id and client_key = ck;
+    if found and a.submitted_at is null then
+      return jsonb_build_object('attempt', a.id, 'token', a.token, 'deadline', a.deadline, 'now', now(), 'answers', a.answers, 'paper', eng_paper(e));
+    elsif found then ck := null;
+    end if;
+  end if;
   if not eng_room_open(e) then raise exception 'Đề thi chưa mở hoặc đã đóng.'; end if;
   if length(trim(coalesce(p_name, ''))) < 2 then raise exception 'Nhập họ và tên.'; end if;
   if length(trim(coalesce(p_class, ''))) < 1 then raise exception 'Nhập lớp.'; end if;
   maxa := coalesce(nullif(e.settings->>'max_attempts', '')::int, 0);
   if maxa > 0 then
-    select count(*) into used from eng_attempts
-      where exam_id = e.id and lower(btrim(student_name)) = lower(btrim(p_name)) and lower(btrim(class_name)) = lower(btrim(p_class));
-    if used >= maxa then raise exception 'Bạn đã dùng hết % lượt làm bài của đề này.', maxa; end if;
+    -- khoá theo học sinh: mở nhiều tab bấm cùng lúc cũng không vượt được số lượt
+    perform pg_advisory_xact_lock(hashtextextended(e.id::text || eng_who(p_name, p_class), 2));
+    select count(*) into used from eng_attempts where exam_id = e.id and eng_who(student_name, class_name) = eng_who(p_name, p_class);
+    if used >= maxa then
+      if exists (select 1 from eng_attempts where exam_id = e.id and submitted_at is null and deadline > now() and eng_who(student_name, class_name) = eng_who(p_name, p_class)) then
+        raise exception 'Bạn đang có một bài làm dở của đề này. Xin giáo viên "Mã làm tiếp" để mở lại bài đó.';
+      end if;
+      raise exception 'Bạn đã dùng hết % lượt làm bài của đề này.', maxa;
+    end if;
   end if;
   dl := now() + make_interval(mins => e.duration_min);
   if nullif(e.settings->>'close_at', '') is not null and (e.settings->>'close_at')::timestamptz < dl then
     dl := (e.settings->>'close_at')::timestamptz;
   end if;
-  insert into eng_attempts (exam_id, student_name, class_name, student_no, deadline)
-  values (e.id, left(trim(p_name), 80), left(trim(p_class), 20), left(trim(coalesce(p_sbd, '')), 20), dl)
+  insert into eng_attempts (exam_id, student_name, class_name, student_no, deadline, client_key)
+  values (e.id, left(regexp_replace(trim(p_name), '[[:space:]]+', ' ', 'g'), 80), left(trim(p_class), 20), left(trim(coalesce(p_sbd, '')), 20), dl, ck)
   returning * into a;
   return jsonb_build_object('attempt', a.id, 'token', a.token, 'deadline', a.deadline, 'now', now(), 'paper', eng_paper(e));
 end $$;
@@ -245,9 +272,22 @@ begin
     'submitted', a.submitted_at is not null, 'answers', a.answers, 'tabs', a.tab_switches, 'paper', eng_paper(e));
 end $$;
 
+-- Làm tiếp trên máy khác / trình duyệt khác bằng "Mã làm tiếp" (6 kí tự đầu của token, giáo viên thấy ở trang Kết quả)
+create or replace function eng_resume_code(p_slug text, p_code text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare a eng_attempts; c text := lower(regexp_replace(coalesce(p_code, ''), '[^0-9a-zA-Z]', '', 'g'));
+begin
+  if length(c) <> 6 then raise exception 'Mã làm tiếp gồm 6 kí tự.'; end if;
+  select t.* into a from eng_attempts t join eng_exams x on x.id = t.exam_id
+    where x.slug = lower(trim(p_slug)) and t.submitted_at is null and t.deadline > now() and left(t.token, 6) = c limit 1;
+  if not found then raise exception 'Mã làm tiếp không đúng, hoặc bài đã nộp / đã hết giờ.'; end if;
+  return eng_resume(a.id, a.token);
+end $$;
+
 create or replace function eng_save(p_attempt uuid, p_token text, p_answers jsonb, p_tabs int default null) returns boolean
 language plpgsql volatile security definer set search_path = public as $$
 begin
+  if p_answers is not null and (jsonb_typeof(p_answers) <> 'object' or length(p_answers::text) > 200000) then raise exception 'Bài làm không hợp lệ.'; end if;
   update eng_attempts set answers = coalesce(p_answers, answers), tab_switches = greatest(tab_switches, coalesce(p_tabs, 0))
   where id = p_attempt and token = p_token and submitted_at is null and now() <= deadline + interval '2 minutes';
   return found;
@@ -257,6 +297,7 @@ create or replace function eng_submit(p_attempt uuid, p_token text, p_answers js
 language plpgsql volatile security definer set search_path = public as $$
 declare a eng_attempts; e eng_exams; ans jsonb; show text;
 begin
+  if p_answers is not null and (jsonb_typeof(p_answers) <> 'object' or length(p_answers::text) > 200000) then raise exception 'Bài làm không hợp lệ.'; end if;
   select * into a from eng_attempts where id = p_attempt and token = p_token for update;
   if not found then raise exception 'Không tìm thấy bài làm.'; end if;
   select * into e from eng_exams where id = a.exam_id;
@@ -270,6 +311,8 @@ begin
     select * into a from eng_attempts where id = p_attempt;
   end if;
   show := coalesce(nullif(e.settings->>'show_result', ''), 'full');
+  -- giữ kín đáp án đến khi đóng đề: em nộp sớm không xem được để nhắc bạn / làm lại
+  if show = 'full' and coalesce((e.settings->>'key_after_close')::boolean, false) and eng_room_open(e) then show := 'score'; end if;
   if show = 'none' then return jsonb_build_object('submitted', true, 'show', 'none'); end if;
   return jsonb_build_object(
     'submitted', true, 'show', show, 'score', a.score, 'max', a.max_score, 'score_a', a.score_a, 'score_b', a.score_b,
@@ -318,8 +361,45 @@ begin
   return n;
 end $$;
 
-revoke all on function eng_room(text), eng_start(text, text, text, text), eng_resume(uuid, text), eng_save(uuid, text, jsonb, int), eng_submit(uuid, text, jsonb, int) from public;
-grant execute on function eng_room(text), eng_start(text, text, text, text), eng_resume(uuid, text), eng_save(uuid, text, jsonb, int), eng_submit(uuid, text, jsonb, int) to anon, authenticated;
+-- Thu bài quá giờ chưa nộp (máy tắt, mất mạng, đóng tab): chấm theo câu trả lời đã lưu lần cuối
+create or replace function eng_collect(p_exam uuid) returns int
+language plpgsql volatile security definer set search_path = public as $$
+declare e eng_exams; r record; n int := 0;
+begin
+  select * into e from eng_exams where id = p_exam;
+  if not found or e.teacher_id <> auth.uid() or not is_approved() then raise exception 'Bạn không có quyền với đề này.'; end if;
+  for r in select id, answers from eng_attempts where exam_id = p_exam and submitted_at is null and now() > deadline + interval '2 minutes' for update skip locked loop
+    update eng_attempts set detail = eng_grade(e.questions, r.answers), submitted_at = deadline where id = r.id;
+    perform eng_recompute(r.id);
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+
+-- Cho làm tiếp / cộng giờ cho một học sinh gặp sự cố: mở lại bài (kể cả đã nộp), còn ít nhất p_minutes phút kể từ bây giờ
+create or replace function eng_reopen(p_attempt uuid, p_minutes int) returns timestamptz
+language plpgsql volatile security definer set search_path = public as $$
+declare a eng_attempts; e eng_exams;
+begin
+  if p_minutes is null or p_minutes < 1 or p_minutes > 300 then raise exception 'Số phút phải từ 1 đến 300.'; end if;
+  select * into a from eng_attempts where id = p_attempt for update;
+  if not found then raise exception 'Không tìm thấy bài làm.'; end if;
+  select * into e from eng_exams where id = a.exam_id;
+  if e.teacher_id <> auth.uid() or not is_approved() then raise exception 'Bạn không có quyền với đề này.'; end if;
+  update eng_attempts set submitted_at = null, detail = null, score_a = null, score_b = null, score = null,
+    deadline = greatest(case when submitted_at is null then deadline else now() end, now() + make_interval(mins => p_minutes))
+  where id = a.id returning * into a;
+  return a.deadline;
+end $$;
+
+revoke all on function eng_collect(uuid), eng_reopen(uuid, int) from public, anon;
+grant execute on function eng_collect(uuid), eng_reopen(uuid, int) to authenticated;
+revoke all on function eng_resume_code(text, text) from public;
+grant execute on function eng_resume_code(text, text) to anon, authenticated;
+revoke all on function eng_room(text), eng_start(text, text, text, text, text), eng_resume(uuid, text), eng_save(uuid, text, jsonb, int), eng_submit(uuid, text, jsonb, int) from public;
+grant execute on function eng_room(text), eng_start(text, text, text, text, text), eng_resume(uuid, text), eng_save(uuid, text, jsonb, int), eng_submit(uuid, text, jsonb, int) to anon, authenticated;
 revoke all on function eng_override(uuid, text, numeric, text), eng_regrade_exam(uuid), eng_recompute(uuid) from public, anon;
 grant execute on function eng_override(uuid, text, numeric, text), eng_regrade_exam(uuid) to authenticated;
 revoke all on function eng_paper(eng_exams) from public, anon;
+
+notify pgrst, 'reload schema';

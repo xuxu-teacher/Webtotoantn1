@@ -16,6 +16,9 @@ export function newSlug(n = 7): string {
 
 function friendly(e: { message: string } | null): Error {
   const m = e?.message || 'Lỗi không xác định'
+  if (/levenshtein/i.test(m)) return new Error('Máy chủ chấm Phần B đang lỗi (thiếu fuzzystrmatch) — báo quản trị viên chạy lại file supabase/schema_thi_anh.sql. Bài làm vẫn được giữ.')
+  if (/could not find the function|eng_collect|eng_reopen|eng_resume_code/i.test(m))
+    return new Error('Máy chủ chưa có bản cập nhật mới của Thi thử Tiếng Anh — quản trị viên cần chạy lại file supabase/schema_thi_anh.sql trong Supabase (SQL Editor).')
   if (/eng_exams|eng_attempts|eng_start|eng_room|eng_override|schema cache|does not exist/i.test(m))
     return new Error('Máy chủ chưa có bảng Thi thử Tiếng Anh — quản trị viên cần chạy file supabase/schema_thi_anh.sql trong Supabase (SQL Editor).')
   return new Error(isNetworkError(m) ? NET_MSG : m)
@@ -126,6 +129,18 @@ export async function regradeExam(examId: string): Promise<number> {
   return data as number
 }
 
+/** Thu các bài quá giờ chưa nộp, trả số bài đã thu */
+export async function collectOverdue(examId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('eng_collect', { p_exam: examId })
+  if (error) throw friendly(error)
+  return data as number
+}
+/** Mở lại / cộng giờ cho một bài */
+export async function reopenAttempt(id: string, minutes: number): Promise<void> {
+  const { error } = await supabase.rpc('eng_reopen', { p_attempt: id, p_minutes: minutes })
+  if (error) throw friendly(error)
+}
+
 // ---------------- HỌC SINH (không cần đăng nhập) ----------------
 export interface RoomInfo {
   title: string
@@ -158,7 +173,18 @@ export interface StartRes {
   answers?: Record<string, string>
   tabs?: number
 }
-export const startAttempt = (slug: string, name: string, cls: string, sbd: string) => rpc<StartRes>('eng_start', { p_slug: slug, p_name: name, p_class: cls, p_sbd: sbd })
+/** client = mã lần bấm "Bắt đầu": gửi lại do rớt mạng vẫn nhận đúng lượt cũ */
+export async function startAttempt(slug: string, name: string, cls: string, sbd: string, client: string): Promise<StartRes> {
+  const args = { p_slug: slug, p_name: name, p_class: cls, p_sbd: sbd }
+  const { data, error } = await supabase.rpc('eng_start', { ...args, p_client: client })
+  if (!error) return data as StartRes
+  // máy chủ chưa chạy bản SQL mới: gọi theo cách cũ để học sinh vẫn vào thi được
+  if (/could not find the function|schema cache/i.test(error.message)) return rpc<StartRes>('eng_start', args)
+  throw friendly(error)
+}
+export const resumeByCode = (slug: string, code: string) => rpc<StartRes>('eng_resume_code', { p_slug: slug, p_code: code })
+/** Mã làm tiếp của một bài: 6 kí tự đầu của token */
+export const codeOf = (token: string) => token.slice(0, 6).toUpperCase()
 export const resumeAttempt = (attempt: string, token: string) => rpc<StartRes>('eng_resume', { p_attempt: attempt, p_token: token })
 export const saveAnswers = (attempt: string, token: string, answers: Record<string, string>, tabs: number) =>
   rpc<boolean>('eng_save', { p_attempt: attempt, p_token: token, p_answers: answers, p_tabs: tabs })

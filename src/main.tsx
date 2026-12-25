@@ -1,7 +1,6 @@
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import App from './App';
 import './index.css';
 import './shell/theme.css';
 import { AuthProvider } from './cham-phieu/auth';
@@ -10,6 +9,7 @@ import Dashboard from './shell/Dashboard';
 import UpdateBanner from './shell/useAppUpdate';
 
 // Phần Chấm phiếu chỉ tải khi mở /cham-phieu — các trang khác không nặng thêm
+const App = lazy(() => import('./App'));
 const PaperApp = lazy(() => import('./cham-phieu/PaperApp'));
 const KhbdStudio = lazy(() => import('./khbd/KhbdStudio'));
 const ThiThuApp = lazy(() => import('./thithu/ThiThuApp'));
@@ -42,7 +42,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
               }
             />
             {/* Chế độ soạn cũ (AI viết lại toàn bộ) — giữ để tra cứu, không hiện trên bảng điều khiển */}
-            <Route path="/khbd/cu" element={<App />} />
+            <Route path="/khbd/cu" element={<Suspense fallback={<Loading />}><App /></Suspense>} />
             <Route
               path="/cham-phieu/*"
               element={

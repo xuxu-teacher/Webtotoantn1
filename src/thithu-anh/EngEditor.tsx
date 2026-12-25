@@ -415,6 +415,17 @@ export default function EngEditor() {
                 <option value="none">Không xem gì (giáo viên công bố sau)</option>
               </select>
             </label>
+            {st.show_result === 'full' && (
+              <>
+                <label className="ck">
+                  <input type="checkbox" checked={!!st.key_after_close} onChange={(e) => setSt({ key_after_close: e.target.checked })} />
+                  Chỉ hiện đáp án sau khi đề đã đóng
+                </label>
+                {!st.key_after_close && st.max_attempts !== 1 && (
+                  <div className="warn">Học sinh có thể nộp để xem đáp án rồi vào làm lại. Nếu lấy điểm: bật mục trên hoặc đặt tối đa 1 lần.</div>
+                )}
+              </>
+            )}
             <label className="f">
               Số lần làm bài tối đa mỗi học sinh (0 = không giới hạn)
               <input type="number" min={0} max={20} value={st.max_attempts} onChange={(e) => setSt({ max_attempts: Math.max(0, +e.target.value || 0) })} />

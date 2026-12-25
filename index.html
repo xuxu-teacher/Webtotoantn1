@@ -45,11 +45,19 @@
         options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
       };
     </script>
-    <script
-      src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js"
-      defer
-      onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-mml-chtml.js';document.head.appendChild(s)"
-    ></script>
+    <script>
+      // Đề Tiếng Anh (/de/…) không có công thức: không tải MathJax cho nhẹ, cả lớp cùng mở trên một Wi-Fi sẽ nhanh hơn
+      if (!/^\/de\//.test(location.pathname)) {
+        var mjLoad = function (src, next) {
+          var s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          if (next) s.onerror = function () { mjLoad(next); };
+          document.head.appendChild(s);
+        };
+        mjLoad('https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-mml-chtml.js', 'https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-mml-chtml.js');
+      }
+    </script>
     <style>
       /* Công thức dài tự cuộn trong khung, không bao giờ đẩy vỡ bố cục trang */
       mjx-container { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
