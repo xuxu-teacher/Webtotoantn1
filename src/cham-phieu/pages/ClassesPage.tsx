@@ -151,7 +151,7 @@ export default function ClassesPage() {
         </button>
       )}
       <div className="card">
-        <table className="list">
+        <div className="table-wrap"><table className="list">
           <thead>
             <tr>
               <th>Lớp</th>
@@ -186,7 +186,7 @@ export default function ClassesPage() {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       </div>
     </div>
   )

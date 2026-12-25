@@ -2,6 +2,7 @@
 import { supabase } from '../cham-phieu/lib/supabase'
 import { seededShuffle } from '../thithu/api'
 import type { EngAttempt, EngExam, EngPaper, EngQuestion, EngSettings, ParsedEngExam, QDetail, QOverride, ShowResult } from './types'
+import { NET_MSG, isNetworkError } from '../shell/net'
 import { DEFAULT_SETTINGS, SHUFFLEABLE_KINDS } from './types'
 
 export { seededShuffle }
@@ -17,7 +18,7 @@ function friendly(e: { message: string } | null): Error {
   const m = e?.message || 'Lỗi không xác định'
   if (/eng_exams|eng_attempts|eng_start|eng_room|eng_override|schema cache|does not exist/i.test(m))
     return new Error('Máy chủ chưa có bảng Thi thử Tiếng Anh — quản trị viên cần chạy file supabase/schema_thi_anh.sql trong Supabase (SQL Editor).')
-  return new Error(m)
+  return new Error(isNetworkError(m) ? NET_MSG : m)
 }
 
 export const examLink = (slug: string) => `${window.location.origin}/de/${slug}`

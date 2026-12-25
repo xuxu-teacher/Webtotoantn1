@@ -12,6 +12,7 @@ import { LETTERS, placeQuestions } from './layout'
 import type { Answer, Question, TrueFalseOption } from './types'
 import { PART_NAMES, PART_ORDER } from './types'
 import { subjectOf } from './subjects'
+import { isNetworkError, retryNet } from '../shell/net'
 
 const storeKey = (code: string) => `thi:${code.toUpperCase()}`
 type Saved = { attempt: string; token: string; answers?: Record<string, Answer>; flags?: string[]; tabs?: number }
@@ -36,22 +37,40 @@ export default function StudentApp() {
   return <div className="ts">{code ? <Room code={code.toUpperCase()} /> : <EnterCode />}</div>
 }
 
+/** Nhận mã phòng, link phòng thi hoặc link đề Tiếng Anh (học sinh hay dán cả link vào ô mã) */
+function targetOf(raw: string): string | null {
+  const s = raw.trim()
+  const m = s.match(/\/(thi|de)\/([A-Za-z0-9-]+)/i)
+  if (m) return m[1].toLowerCase() === 'de' ? `/de/${m[2].toLowerCase()}` : `/thi/${m[2].toUpperCase()}`
+  const c = s.replace(/\s+/g, '')
+  if (!/^[A-Za-z0-9-]{3,20}$/.test(c)) return null
+  // mã phòng đa môn có 6 kí tự; đuôi link đề Tiếng Anh có 7 kí tự
+  return c.length === 7 ? `/de/${c.toLowerCase()}` : `/thi/${c.toUpperCase()}`
+}
+
 function EnterCode() {
   const nav = useNavigate()
   const [c, setC] = useState('')
+  const [bad, setBad] = useState(false)
   return (
     <div className="tt">
       <div className="center card hero">
         <h1>Vào phòng thi</h1>
-        <p className="muted">Nhập mã phòng thi thầy/cô gửi (6 ký tự).</p>
+        <p className="muted">Nhập mã phòng thi thầy/cô gửi, hoặc dán cả đường link.</p>
         <form
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            if (c.trim()) nav(`/thi/${c.trim().toUpperCase()}`)
+            const to = targetOf(c)
+            if (to) nav(to)
+            else setBad(true)
           }}
         >
-          <input type="text" value={c} onChange={(e) => setC(e.target.value.toUpperCase())} maxLength={12} placeholder="VD: K7M2QX" style={{ fontSize: 24, textAlign: 'center', letterSpacing: '0.2em', fontWeight: 700 }} autoFocus />
+          <input type="text" value={c} onChange={(e) => {
+              setC(/[/:.]/.test(e.target.value) ? e.target.value : e.target.value.toUpperCase())
+              setBad(false)
+            }} maxLength={200} aria-label="Mã phòng thi" autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="VD: K7M2QX" style={{ fontSize: c.length > 12 ? 15 : 24, textAlign: 'center', letterSpacing: c.length > 12 ? 0 : '0.2em', fontWeight: 700 }} autoFocus />
+          {bad && <div className="err">Mã phòng chỉ gồm chữ cái và chữ số — xem lại mã thầy/cô gửi.</div>}
           <button className="b lg" disabled={!c.trim()}>
             Tiếp tục
           </button>
@@ -68,16 +87,25 @@ function Room({ code }: { code: string }) {
   const [result, setResult] = useState<SubmitRes | null>(null)
   const [answers, setAnswers] = useState<Record<string, Answer>>({})
   const [checking, setChecking] = useState(true)
+  /** có bài làm dở trên máy nhưng chưa nối được máy chủ để mở lại */
+  const [offline, setOffline] = useState(false)
+  const [attemptNo, setAttemptNo] = useState(0)
 
   // Mở lại bài đang làm dở (tải lại trang, mất mạng, đóng nhầm tab)
   useEffect(() => {
     const s = readSaved(code)
+    let alive = true
     const go = async () => {
+      setChecking(true)
+      setOffline(false)
+      setErr('')
       if (s) {
         try {
-          const r = await resumeAttempt(s.attempt, s.token)
+          const r = await retryNet(() => resumeAttempt(s.attempt, s.token), 4)
+          if (!alive) return
           if (r.submitted) {
-            const res = await submitAttempt(s.attempt, s.token, r.answers || {}, s.tabs || 0)
+            const res = await retryNet(() => submitAttempt(s.attempt, s.token, r.answers || {}, s.tabs || 0))
+            if (!alive) return
             setSession(r)
             setAnswers(r.answers || {})
             setResult(res)
@@ -86,24 +114,57 @@ function Room({ code }: { code: string }) {
             // ưu tiên bản lưu trên máy nếu mới hơn (chưa kịp gửi lên máy chủ)
             setAnswers({ ...(r.answers || {}), ...(s.answers || {}) })
           }
-        } catch {
+          setChecking(false)
+          return
+        } catch (e) {
+          if (!alive) return
+          // Lỗi mạng: GIỮ bài trên máy và cho thử lại. Chỉ xoá khi máy chủ xác nhận không còn bài này (giáo viên đã xoá).
+          if (isNetworkError((e as Error).message)) {
+            setOffline(true)
+            setChecking(false)
+            return
+          }
           writeSaved(code, null)
         }
       }
       try {
-        setInfo(await roomInfo(code))
+        const i = await retryNet(() => roomInfo(code))
+        if (alive) setInfo(i)
       } catch (e) {
-        setErr((e as Error).message)
+        if (alive) setErr((e as Error).message)
       }
-      setChecking(false)
+      if (alive) setChecking(false)
     }
     go()
-  }, [code])
+    return () => {
+      alive = false
+    }
+  }, [code, attemptNo])
+
+  // có mạng trở lại thì tự mở lại bài
+  useEffect(() => {
+    if (!offline) return
+    const again = () => setAttemptNo((x) => x + 1)
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [offline])
 
   if (checking)
     return (
       <div className="tt">
         <p className="muted center">Đang mở phòng thi…</p>
+      </div>
+    )
+  if (offline)
+    return (
+      <div className="tt">
+        <div className="center card stack" style={{ padding: 26, textAlign: 'center' }}>
+          <h1>Chưa kết nối được máy chủ</h1>
+          <p className="muted">Bài đang làm dở vẫn còn trên máy này. Kiểm tra Wi-Fi/4G rồi bấm nút dưới đây để làm tiếp — đừng xoá dữ liệu trình duyệt.</p>
+          <button className="b lg" onClick={() => setAttemptNo((x) => x + 1)}>
+            Mở lại bài làm
+          </button>
+        </div>
       </div>
     )
   if (result && session) return <Result code={code} session={session} result={result} answers={answers} />
@@ -119,10 +180,11 @@ function Room({ code }: { code: string }) {
         }}
       />
     )
-  return <Lobby code={code} info={info} err={err} onStart={(s) => setSession(s)} />
+  return <Lobby code={code} info={info} err={err} onStart={(s) => setSession(s)} onRetry={() => setAttemptNo((x) => x + 1)} />
 }
 
-function Lobby({ code, info, err, onStart }: { code: string; info: RoomInfo | null; err: string; onStart: (s: StartRes) => void }) {
+function Lobby({ code, info, err, onStart, onRetry }: { code: string; info: RoomInfo | null; err: string; onStart: (s: StartRes) => void; onRetry: () => void }) {
+  const nav = useNavigate()
   const [name, setName] = useState('')
   const [cls, setCls] = useState('')
   const [busy, setBusy] = useState(false)
@@ -147,7 +209,17 @@ function Lobby({ code, info, err, onStart }: { code: string; info: RoomInfo | nu
           Phòng thi <span className="code">{code}</span>
         </div>
         {err ? (
-          <div className="err">{err}</div>
+          <>
+            <div className="err">{err}</div>
+            <div className="row" style={{ justifyContent: 'center' }}>
+              <button className="b s" onClick={() => nav('/thi')}>
+                Nhập mã khác
+              </button>
+              <button className="b" onClick={onRetry}>
+                Thử lại
+              </button>
+            </div>
+          </>
         ) : info ? (
           <>
             <h1 style={{ textAlign: 'center' }}>{info.title}</h1>
@@ -163,6 +235,12 @@ function Lobby({ code, info, err, onStart }: { code: string; info: RoomInfo | nu
               <div className="warn">
                 Phòng thi chưa mở hoặc đã đóng.
                 {info.open_at && new Date(info.open_at) > new Date() && ` Mở lúc ${new Date(info.open_at).toLocaleString('vi-VN')}.`}
+                {info.close_at && new Date(info.close_at) < new Date() && ` Đã đóng lúc ${new Date(info.close_at).toLocaleString('vi-VN')}.`}
+                <div style={{ marginTop: 10 }}>
+                  <button className="b s sm" onClick={onRetry}>
+                    Kiểm tra lại
+                  </button>
+                </div>
               </div>
             ) : (
               <form
@@ -221,6 +299,7 @@ function Take({ code, session, initial, onDone }: { code: string; session: Start
   const [submitting, setSubmitting] = useState(false)
   const [err, setErr] = useState('')
   const [tabWarn, setTabWarn] = useState(false)
+  const [navOpen, setNavOpen] = useState(false) // điện thoại: bảng câu hỏi thu gọn
   const skew = useRef(+new Date(session.now) - Date.now())
   const deadline = +new Date(session.deadline)
   const ansRef = useRef(answers)
@@ -435,9 +514,11 @@ function Take({ code, session, initial, onDone }: { code: string; session: Start
                         <span className="muted">Đáp số:</span>
                         <input
                           type="text"
-                          inputMode="decimal"
+                          inputMode="text"
+                          autoComplete="off"
+                          aria-label={`Đáp số câu ${p.no}`}
                           value={(a as string) || ''}
-                          onChange={(e) => setA(q.id, e.target.value.replace(/[^0-9,.\-/]/g, '').slice(0, 12))}
+                          onChange={(e) => setA(q.id, e.target.value.replace(/[−–]/g, '-').replace(/[^0-9,.\-/]/g, '').slice(0, 12))}
                           placeholder="VD: -1,25"
                           style={{ width: 160, fontSize: 17, fontWeight: 700, letterSpacing: '0.05em' }}
                         />
@@ -457,8 +538,10 @@ function Take({ code, session, initial, onDone }: { code: string; session: Start
             </div>
           </main>
 
-          <aside className="nav card">
-            <div className="navl">Bảng câu hỏi</div>
+          <aside className={`nav card ${navOpen ? 'open' : ''}`}>
+            <button type="button" className="navl" aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}>
+              Bảng câu hỏi <span className="navn">đã làm {nDone}/{placed.length}</span>
+            </button>
             {[...new Set(placed.map((p) => p.partNo))].map((pn) => (
               <div key={pn}>
                 <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
@@ -470,7 +553,10 @@ function Take({ code, session, initial, onDone }: { code: string; session: Start
                       <button
                         key={p.q.id}
                         className={`${states[i] === 2 ? 'done' : states[i] === 1 ? 'half' : ''} ${flags.includes(p.q.id) ? 'flag' : ''}`}
-                        onClick={() => document.getElementById(`c${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                        onClick={() => {
+                          setNavOpen(false)
+                          setTimeout(() => document.getElementById(`c${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30)
+                        }}
                       >
                         {p.no}
                       </button>

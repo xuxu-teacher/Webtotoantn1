@@ -17,7 +17,7 @@
       "destination": "/bang-giang/index.html"
     },
     {
-      "source": "/((?!api/).*)",
+      "source": "/((?!api/|assets/|bang-giang/assets/|mau/|icons/|version\\.json|manifest\\.json).*)",
       "destination": "/index.html"
     }
   ],

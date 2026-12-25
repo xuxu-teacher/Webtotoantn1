@@ -9,6 +9,8 @@ import ExamPaperView, { buildLayout } from './ExamPaper'
 import { examLink, fmt, getExam, newSlug, regradeExam, saveExam, settingsOf } from './api'
 import type { EngExam, EngGroup, EngKind, EngPart, EngQuestion, EngSettings, ParseWarning } from './types'
 import { KIND_NAMES, KIND_PART } from './types'
+import { useUnsaved } from '../shell/useUnsaved'
+import { copyText } from '../shell/net'
 
 const round4 = (x: number) => Math.round(x * 10000) / 10000
 const toLocalInput = (iso: string) => {
@@ -41,16 +43,7 @@ export default function EngEditor() {
     }
   }, [id])
 
-  useEffect(() => {
-    const h = (e: BeforeUnloadEvent) => {
-      if (dirty) {
-        e.preventDefault()
-        e.returnValue = ''
-      }
-    }
-    window.addEventListener('beforeunload', h)
-    return () => window.removeEventListener('beforeunload', h)
-  }, [dirty])
+  useUnsaved(dirty)
 
   const layout = useMemo(() => (exam ? buildLayout<EngQuestion>(exam.groups, exam.questions, 'preview', false, false) : []), [exam])
   if (!exam) return <div className="tt">{err ? <div className="err">{err}</div> : <p className="muted">Đang tải…</p>}</div>
@@ -83,7 +76,7 @@ export default function EngEditor() {
   }
   const missing = exam.questions.filter((q) => (q.part === 'A' ? !q.correct : !(q.answers && q.answers.length))).length
 
-  async function save() {
+  async function save(change?: Partial<EngExam>, note = 'Đã lưu.') {
     if (!exam) return
     setErr('')
     setSaving(true)
@@ -91,6 +84,7 @@ export default function EngEditor() {
       // đề đã sửa → bỏ cờ "cần rà" của câu đã có đáp án
       const clean: EngExam = {
         ...exam,
+        ...change,
         questions: exam.questions.map((q) => {
           const ok = q.part === 'A' ? !!q.correct && q.options.length >= 2 : !!(q.answers && q.answers.length)
           return ok && q.review ? { ...q, review: false, review_note: '' } : q
@@ -99,7 +93,7 @@ export default function EngEditor() {
       const saved = await saveExam(clean)
       setExam(saved)
       setDirty(false)
-      setMsg('Đã lưu.')
+      setMsg(note)
     } catch (e) {
       setErr((e as Error).message)
     } finally {
@@ -279,7 +273,7 @@ export default function EngEditor() {
         <button className="b s" onClick={regrade} title="Sau khi sửa đáp án: chấm lại các bài đã nộp">
           Chấm lại bài đã nộp
         </button>
-        <button className="b" onClick={save} disabled={saving || !dirty}>
+        <button className="b" onClick={() => save()} disabled={saving || !dirty}>
           {saving ? 'Đang lưu…' : dirty ? 'Lưu đề' : 'Đã lưu'}
         </button>
       </div>
@@ -316,7 +310,15 @@ export default function EngEditor() {
           <div className="card stack">
             <h2>Xuất bản & chia sẻ</h2>
             <label className="ck">
-              <input type="checkbox" checked={exam.is_open} onChange={(e) => upd((x) => ({ ...x, is_open: e.target.checked }))} />
+              <input type="checkbox" checked={exam.is_open} disabled={saving}
+                onChange={(e) => {
+                  const v = e.target.checked
+                  if (v && !exam.questions.length) return setErr('Đề chưa có câu hỏi nào — chưa mở phòng được.')
+                  if (v && st.close_at && +new Date(st.close_at) < Date.now()) return setErr('Giờ đóng đề đã qua — sửa lại "Hẹn giờ đóng đề" rồi mở phòng.')
+                  if (v && missing > 0 && !confirm(`Còn ${missing} câu chưa có đáp án (học sinh sẽ bị 0 điểm các câu này). Vẫn mở phòng?`)) return
+                  save({ is_open: v }, v ? 'Đã lưu đề và MỞ phòng — học sinh vào thi được ngay.' : 'Đã đóng phòng thi.')
+                }}
+              />
               <b>Mở phòng thi</b> (học sinh vào được)
             </label>
             {dirty && <div className="muted">Bấm “Lưu đề” để áp dụng.</div>}
@@ -488,7 +490,7 @@ function ShareBox({ link, open }: { link: string; open: boolean }) {
         <button
           className="b sm"
           onClick={() =>
-            navigator.clipboard?.writeText(link).then(() => {
+            copyText(link).then(() => {
               setCopied(true)
               setTimeout(() => setCopied(false), 1500)
             })
@@ -512,7 +514,7 @@ function ShareBox({ link, open }: { link: string; open: boolean }) {
       ) : (
         <div className="muted">Không tạo được mã QR — vẫn dùng link ở trên để gửi Zalo.</div>
       )}
-      {!open && <div className="warn">Phòng thi đang ĐÓNG — bật “Mở phòng thi” và lưu để học sinh vào được.</div>}
+      {!open && <div className="warn">Phòng thi đang ĐÓNG — bật “Mở phòng thi” để học sinh vào được.</div>}
     </div>
   )
 }

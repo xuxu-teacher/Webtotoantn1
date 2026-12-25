@@ -42,6 +42,8 @@ export interface Question {
   points: number
   /** câu nhập từ Word chưa chắc đáp án / công thức — giáo viên cần rà */
   review?: boolean
+  /** lí do cần rà */
+  review_note?: string
 }
 
 export type ShowResult = 'none' | 'score' | 'full'

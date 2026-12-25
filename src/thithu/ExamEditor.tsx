@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import MathHtml from './MathHtml'
-import { blankQuestion, getExam, newRoomCode, roomLink, saveExam, uid } from './api'
+import { blankQuestion, examProblems, getExam, newRoomCode, roomLink, saveExam, uid } from './api'
+import { useUnsaved } from '../shell/useUnsaved'
+import { copyText } from '../shell/net'
 import { SUBJECTS, subjectOf } from './subjects'
 import type { Exam, MCQOption, Passage, Question, QuestionPart, TrueFalseOption } from './types'
 import { PART_NAMES, PART_ORDER, ROMAN } from './types'
@@ -29,8 +31,9 @@ function fileToDataUrl(f: File): Promise<string> {
 }
 
 /** Thu nhỏ ảnh dán vào (ảnh chụp màn hình, ảnh điện thoại) để đề không quá nặng */
-async function shrinkImage(f: File, maxW = 1100): Promise<string> {
-  const url = await fileToDataUrl(f)
+const shrinkImage = async (f: File) => shrinkUrl(await fileToDataUrl(f))
+
+async function shrinkUrl(url: string, maxW = 1100): Promise<string> {
   if (!/^data:image\/(png|jpe?g|webp)/.test(url)) return url
   const img = new Image()
   await new Promise((r, j) => {
@@ -58,6 +61,8 @@ export default function ExamEditor() {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [importing, setImporting] = useState(false)
+  const [importMsg, setImportMsg] = useState('')
+  const [askImport, setAskImport] = useState(false)
   const [openQ, setOpenQ] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const importMode = useRef<'replace' | 'append'>('replace')
@@ -77,24 +82,47 @@ export default function ExamEditor() {
     setDirty(true)
   }, [])
 
-  const save = useCallback(async () => {
-    if (!exam) return
-    setSaving(true)
-    setErr('')
-    try {
-      const saved = await saveExam(exam)
-      setExam(saved)
-      setDirty(false)
-      setMsg('Đã lưu.')
-      setTimeout(() => setMsg(''), 1800)
-    } catch (e) {
-      setErr((e as Error).message)
-    } finally {
-      setSaving(false)
-    }
-  }, [exam])
+  const latest = useRef<Exam | null>(null)
+  latest.current = exam
+  const save = useCallback(
+    async (change?: Partial<Exam>, note = 'Đã lưu.') => {
+      if (!exam) return
+      const sent = { ...exam, ...change }
+      if (!sent.title.trim()) sent.title = 'Đề thi thử'
+      setSaving(true)
+      setErr('')
+      try {
+        const saved = await saveExam(sent)
+        // giáo viên gõ tiếp trong lúc đang lưu: giữ phần vừa gõ, vẫn coi là chưa lưu
+        if (latest.current === exam) {
+          setExam(saved)
+          setDirty(false)
+        } else setExam((e) => (e ? { ...e, ...change } : e))
+        setMsg(note)
+        setTimeout(() => setMsg(''), 4000)
+      } catch (e) {
+        setErr((e as Error).message)
+      } finally {
+        setSaving(false)
+      }
+    },
+    [exam],
+  )
 
-  // Ctrl+S để lưu, cảnh báo khi rời trang chưa lưu
+  /** Mở/đóng phòng có hiệu lực NGAY (trước đây tick xong phải nhớ bấm Lưu, quên là học sinh không vào được) */
+  function setOpen(v: boolean) {
+    if (!exam) return
+    if (v) {
+      const { block, warn } = examProblems(exam)
+      if (block.length) return setErr(`Chưa mở được phòng thi: ${block.join('; ')}.`)
+      if (warn.length && !confirm(`Lưu ý trước khi mở phòng:\n• ${warn.join('\n• ')}\n\nVẫn mở phòng?`)) return
+    }
+    save({ is_open: v }, v ? 'Đã lưu đề và MỞ phòng — học sinh vào thi được ngay.' : 'Đã đóng phòng thi.')
+  }
+
+  useUnsaved(dirty)
+
+  // Ctrl+S để lưu
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -102,19 +130,9 @@ export default function ExamEditor() {
         save()
       }
     }
-    const onLeave = (e: BeforeUnloadEvent) => {
-      if (dirty) {
-        e.preventDefault()
-        e.returnValue = ''
-      }
-    }
     window.addEventListener('keydown', onKey)
-    window.addEventListener('beforeunload', onLeave)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('beforeunload', onLeave)
-    }
-  }, [save, dirty])
+    return () => window.removeEventListener('keydown', onKey)
+  }, [save])
 
   const byPart = useMemo(() => {
     const m: Record<QuestionPart, Question[]> = { mcq: [], true_false: [], short_answer: [], essay: [] }
@@ -174,8 +192,8 @@ export default function ExamEditor() {
     setErr('')
     try {
       const { parseWordExam } = await import('./docxParser')
-      const r = await parseWordExam(f)
-      if (!r.questions.length) throw new Error('Không nhận ra câu hỏi nào. Kiểm tra file có "PHẦN I/II/III" và "Câu 1." như mẫu đề Bộ.')
+      const r = await parseWordExam(f, { onProgress: setImportMsg, shrink: (u) => shrinkUrl(u) })
+      if (!r.questions.length) throw new Error('không nhận ra câu hỏi nào. Kiểm tra file có "PHẦN I/II/III" và "Câu 1." như mẫu đề Bộ.')
       const qs: Question[] = r.questions.map((d) => ({
         id: uid(),
         part: d.part,
@@ -185,19 +203,27 @@ export default function ExamEditor() {
         explanation_html: d.explanation_html,
         points: preset.parts[d.part]?.pts ?? d.points ?? 0.25,
         review: d.needsReview || undefined,
+        review_note: d.reviewNote || undefined,
       }))
       const keepEssay = importMode.current === 'replace' ? exam!.questions.filter((q) => q.part === 'essay') : []
       patch({ questions: importMode.current === 'replace' ? [...qs, ...keepEssay] : [...exam!.questions, ...qs] })
       const nr = qs.filter((q) => q.review).length
       let m = `Đã nhập ${qs.length} câu từ "${f.name}".`
-      if (nr) m += ` ${nr} câu cần rà lại đáp án/công thức (viền vàng).`
-      if (r.mathTypeDetected && !r.mathTypeServerConfigured) m += ' File có công thức MathType nhưng máy chủ chuyển MathType chưa cấu hình — công thức có thể thiếu.'
-      else if (r.mathTypeDetected) m += ` Đã chuyển ${r.mathTypeConvertedCount} công thức MathType.`
-      setMsg(m)
+      if (nr) m += ` ${nr} câu cần rà lại (viền vàng, có ghi lí do).`
+      if (r.mathTypeDetected && r.mathTypeConvertedCount) m += ` Đã chuyển ${r.mathTypeConvertedCount}/${r.mathTypeTotal} công thức MathType.`
+      setMsg(m + ' Bấm "Lưu đề" để giữ lại.')
+      const lost = r.mathTypeTotal - r.mathTypeConvertedCount
+      if (lost > 0)
+        setErr(
+          r.mathTypeServerConfigured
+            ? `Còn ${lost}/${r.mathTypeTotal} công thức MathType chưa chuyển được (chỗ thiếu ghi "[công thức chưa đọc được]"). Máy chủ công thức có thể đang khởi động — đợi khoảng 1 phút rồi nhập lại file và chọn "Thay thế".`
+            : 'File có công thức MathType nhưng web chưa cấu hình máy chủ chuyển MathType (VITE_MATHTYPE_SERVER_URL).',
+        )
     } catch (e) {
       setErr('Không đọc được file Word: ' + (e as Error).message)
     } finally {
       setImporting(false)
+      setImportMsg('')
       if (fileRef.current) fileRef.current.value = ''
     }
   }
@@ -237,7 +263,7 @@ export default function ExamEditor() {
               <small style={{ wordBreak: 'break-all' }}>{exam.room_code ? roomLink(exam.room_code).replace(/^https?:\/\//, '') : ''}</small>
             </div>
             <div className="row">
-              <button className="b s sm" onClick={() => exam.room_code && navigator.clipboard?.writeText(roomLink(exam.room_code)).then(() => setMsg('Đã chép link phòng thi.'))}>
+              <button className="b s sm" onClick={() => exam.room_code && copyText(roomLink(exam.room_code)).then((ok) => setMsg(ok ? 'Đã chép link phòng thi.' : `Link phòng thi: ${roomLink(exam.room_code!)}`))}>
                 Chép link
               </button>
               <button className="b g sm" onClick={() => confirm('Đổi mã phòng? Link cũ sẽ không vào được nữa.') && patch({ room_code: newRoomCode() })}>
@@ -250,9 +276,12 @@ export default function ExamEditor() {
               )}
             </div>
             <label className="ck" style={{ fontWeight: 700 }}>
-              <input type="checkbox" checked={exam.is_open} onChange={(e) => patch({ is_open: e.target.checked })} />
+              <input type="checkbox" checked={exam.is_open} disabled={saving || importing} onChange={(e) => setOpen(e.target.checked)} />
               Mở phòng cho học sinh vào thi
             </label>
+            <span className={`tag ${exam.is_open ? '' : 'off'}`} style={{ alignSelf: 'flex-start' }}>
+              {exam.is_open ? 'Phòng đang mở' : 'Phòng đang đóng — học sinh chưa vào được'}
+            </span>
             <div className="stack">
               <label className="f">
                 Mở lúc
@@ -331,17 +360,19 @@ export default function ExamEditor() {
               className="b s"
               disabled={importing}
               onClick={() => {
-                importMode.current = exam.questions.some((q) => q.content_html.trim()) ? (confirm('Thay toàn bộ câu trắc nghiệm hiện có bằng đề trong file Word?\n\nOK = thay thế · Huỷ = thêm vào cuối') ? 'replace' : 'append') : 'replace'
+                if (exam.questions.some((q) => q.content_html.trim())) return setAskImport(true)
+                importMode.current = 'replace'
                 fileRef.current?.click()
               }}
             >
               {importing ? 'Đang đọc file Word…' : '⬆ Nhập đề từ Word (.docx)'}
             </button>
+            {importMsg && <span className="muted">{importMsg}</span>}
             <a className="b g" href="/mau/De-mau-thi-thu.docx" download="De-mau-thi-thu.docx" style={{ textAlign: 'center' }}>
               ⬇ Tải file Word mẫu chuẩn (.docx)
             </a>
             <span className="muted">
-              Soạn đề theo file mẫu để web nhận đúng 100%: "PHẦN I/II/III", "Câu 1.", phương án A. B. C. D. / a) b) c) d); đáp án "Chọn B" hoặc gạch chân, dòng "Đáp án: …", lời giải sau dòng "Lời giải", công thức $…$ hoặc MathType.
+              Web nhận: "PHẦN I/II/III/IV", "Câu 1." (gõ tay hoặc đánh số tự động), phương án A. B. C. D. / a) b) c) d); đáp án gạch chân, "Chọn B", "a) Đúng", "Đáp án/Trả lời/ĐS: …" hoặc bảng đáp án cuối đề; công thức $…$, MathType, Equation của Word; bảng số liệu và ảnh PNG/JPG.
             </span>
           </div>
         </aside>
@@ -439,12 +470,37 @@ export default function ExamEditor() {
 
           <div className="savebar">
             <span className="muted">{dirty ? 'Có thay đổi chưa lưu' : 'Đã lưu mọi thay đổi'}</span>
-            <button className="b" onClick={save} disabled={saving || !dirty}>
+            <button className="b" onClick={() => save()} disabled={saving || !dirty}>
               {saving ? 'Đang lưu…' : 'Lưu đề (Ctrl+S)'}
             </button>
           </div>
         </main>
       </div>
+
+      {askImport && (
+        <div className="modal" onClick={() => setAskImport(false)}>
+          <div className="card stack" style={{ width: 'min(460px,100%)' }} role="dialog" aria-label="Nhập đề từ Word" onClick={(e) => e.stopPropagation()}>
+            <h2>Đề đã có câu hỏi</h2>
+            <p className="muted">Thầy/cô muốn dùng file Word thế nào? Đề trên máy chủ chỉ thay đổi sau khi bấm "Lưu đề".</p>
+            {(['replace', 'append'] as const).map((m) => (
+              <button
+                key={m}
+                className={`b ${m === 'append' ? 's' : ''}`}
+                onClick={() => {
+                  importMode.current = m
+                  setAskImport(false)
+                  fileRef.current?.click()
+                }}
+              >
+                {m === 'replace' ? 'Thay thế các câu hiện có' : 'Thêm vào cuối đề'}
+              </button>
+            ))}
+            <button className="b g" onClick={() => setAskImport(false)}>
+              Huỷ
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -494,8 +550,8 @@ function QuestionCard({
         <span className="muted">{fmt(q.points)}đ</span>
         <span className={`tag ${empty ? 'off' : ''}`}>{empty ? 'Chưa có nội dung' : keyState}</span>
         {q.review && (
-          <button className="tag rv" style={{ border: 0, cursor: 'pointer' }} title="Bấm khi đã rà xong" onClick={() => onChange({ review: undefined })}>
-            Cần rà · bấm khi xong
+          <button className="tag rv" style={{ border: 0, cursor: 'pointer' }} title="Bấm khi đã rà xong" onClick={() => onChange({ review: undefined, review_note: undefined })}>
+            Cần rà{q.review_note ? `: ${q.review_note}` : ''} · bấm khi xong
           </button>
         )}
         <span className="grow" />
@@ -530,7 +586,13 @@ function QuestionCard({
         <div className="stack">
           <div className="q-edit">
             <div className="stack">
-              <textarea rows={5} value={q.content_html} placeholder="Nội dung câu hỏi. Công thức viết $...$, ví dụ $\int_0^1 x^2\,dx$. Bảng: | x | 1 | 2 |" onChange={(e) => onChange({ content_html: e.target.value })} />
+              <textarea rows={5} value={q.content_html} placeholder="Nội dung câu hỏi. Công thức viết $...$, ví dụ $\int_0^1 x^2\,dx$. Bảng: | x | 1 | 2 |. Dán ảnh: Ctrl+V"
+                onPaste={(e) => {
+                  const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/'))
+                  if (!f || e.clipboardData.getData('text/plain').trim()) return
+                  e.preventDefault()
+                  addImage(f)
+                }} onChange={(e) => onChange({ content_html: e.target.value })} />
               <div className="row">
                 <input ref={imgRef} type="file" accept="image/*" hidden onChange={(e) => addImage(e.target.files?.[0])} />
                 <button className="b s sm" onClick={() => imgRef.current?.click()}>
