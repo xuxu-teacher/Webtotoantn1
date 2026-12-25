@@ -11,6 +11,24 @@
       "includeFiles": "sgk/**"
     }
   },
+  "crons": [
+    {
+      "path": "/api/keepalive",
+      "schedule": "7 1 * * *"
+    },
+    {
+      "path": "/api/keepalive",
+      "schedule": "17 7 * * *"
+    },
+    {
+      "path": "/api/keepalive",
+      "schedule": "27 13 * * *"
+    },
+    {
+      "path": "/api/keepalive",
+      "schedule": "37 19 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/bang-giang/",
