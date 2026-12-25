@@ -56,7 +56,7 @@ export default function AdminPage() {
         {loading ? (
           <p>Đang tải…</p>
         ) : (
-          <table className="list">
+          <div className="table-wrap"><table className="list">
             <thead>
               <tr>
                 <th>Họ và tên</th>
@@ -106,7 +106,7 @@ export default function AdminPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
     </div>

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { createExam, deleteExam, duplicateExam, listExams, roomLink } from './api'
+import { createExam, deleteExam, duplicateExam, examProblems, getExam, listExams, roomLink, setExamOpen } from './api'
+import type { ExamRow } from './api'
+import { copyText } from '../shell/net'
 import { SUBJECTS, subjectOf } from './subjects'
-import type { Exam } from './types'
 import { examLink, listExams as listEngExams } from '../thithu-anh/api'
 import type { EngExam } from '../thithu-anh/types'
 import { PART_NAMES, PART_ORDER } from './types'
@@ -11,7 +12,7 @@ const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/
 
 export default function ExamList() {
   const nav = useNavigate()
-  const [exams, setExams] = useState<Exam[] | null>(null)
+  const [exams, setExams] = useState<ExamRow[] | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [subject, setSubject] = useState('toan')
@@ -21,6 +22,7 @@ export default function ExamList() {
   const [fGrade, setFGrade] = useState(0)
   const [q, setQ] = useState('')
   const [copied, setCopied] = useState('')
+  const [working, setWorking] = useState('') // id đề đang mở/đóng/nhân bản
   // Đề Tiếng Anh (phân hệ riêng /thi-anh) gộp chung vào danh sách đa môn
   const [engExams, setEngExams] = useState<EngExam[]>([])
   useEffect(() => {
@@ -65,7 +67,7 @@ export default function ExamList() {
     }
   }
 
-  async function remove(e: Exam) {
+  async function remove(e: ExamRow) {
     if (!confirm(`Xoá đề "${e.title}" cùng toàn bộ bài làm của học sinh? Không thể hoàn tác.`)) return
     try {
       await deleteExam(e.id)
@@ -74,16 +76,37 @@ export default function ExamList() {
       setErr((er as Error).message)
     }
   }
-  async function dup(e: Exam) {
+  async function dup(e: ExamRow) {
+    setWorking(e.id)
+    setErr('')
     try {
-      const d = await duplicateExam(e)
+      const d = await duplicateExam(await getExam(e.id))
       setExams((x) => [d, ...(x || [])])
     } catch (er) {
       setErr((er as Error).message)
     }
+    setWorking('')
+  }
+  /** Mở / đóng phòng ngay tại danh sách; trước khi mở thì kiểm tra đề có làm được không */
+  async function toggle(e: ExamRow) {
+    setWorking(e.id)
+    setErr('')
+    try {
+      if (!e.is_open) {
+        const { block, warn } = examProblems(await getExam(e.id))
+        if (block.length) throw new Error(`Chưa mở được phòng "${e.title}": ${block.join('; ')}.`)
+        if (warn.length && !confirm(`Lưu ý trước khi mở phòng:\n• ${warn.join('\n• ')}\n\nVẫn mở phòng?`)) return setWorking('')
+      }
+      await setExamOpen(e.id, !e.is_open)
+      setExams((x) => (x || []).map((y) => (y.id === e.id ? { ...y, is_open: !e.is_open } : y)))
+    } catch (er) {
+      setErr((er as Error).message)
+    }
+    setWorking('')
   }
   function copy(code: string) {
-    navigator.clipboard?.writeText(roomLink(code)).then(() => {
+    copyText(roomLink(code)).then((ok) => {
+      if (!ok) return setErr(`Trình duyệt không cho chép tự động — link phòng thi: ${roomLink(code)}`)
       setCopied(code)
       setTimeout(() => setCopied(''), 1500)
     })
@@ -203,7 +226,7 @@ export default function ExamList() {
                     <button
                       className="b g sm"
                       onClick={() =>
-                        navigator.clipboard?.writeText(examLink(e.slug!)).then(() => {
+                        copyText(examLink(e.slug!)).then(() => {
                           setCopied(e.slug!)
                           setTimeout(() => setCopied(''), 1500)
                         })
@@ -226,7 +249,6 @@ export default function ExamList() {
           })}
           {shown.map((e) => {
             const s = subjectOf(e.subject)
-            const total = e.questions.reduce((a, x) => a + (+x.points || 0), 0)
             return (
               <div key={e.id} className="card ex">
                 <div className="row">
@@ -239,7 +261,7 @@ export default function ExamList() {
                 </div>
                 <h3>{e.title}</h3>
                 <div className="muted">
-                  {e.questions.length} câu · {String(Math.round(total * 100) / 100).replace('.', ',')} điểm · {e.duration_min} phút
+                  {e.duration_min} phút · tạo ngày {new Date(e.created_at).toLocaleDateString('vi-VN')}
                 </div>
                 <div className="row">
                   <span className="muted">Mã phòng</span>
@@ -257,8 +279,11 @@ export default function ExamList() {
                   <Link className="b s sm" to={`/thi-thu/${e.id}/ket-qua`}>
                     Kết quả
                   </Link>
+                  <button className="b s sm" disabled={working === e.id} onClick={() => toggle(e)} title={e.is_open ? 'Học sinh sẽ không vào thi được nữa' : 'Cho học sinh vào thi'}>
+                    {working === e.id ? 'Đang xử lí…' : e.is_open ? 'Đóng phòng' : 'Mở phòng'}
+                  </button>
                   <span className="grow" />
-                  <button className="b g sm" onClick={() => dup(e)} title="Nhân bản đề">
+                  <button className="b g sm" disabled={working === e.id} onClick={() => dup(e)} title="Nhân bản đề">
                     Nhân bản
                   </button>
                   <button className="b g sm" style={{ color: 'var(--ds-danger)' }} onClick={() => remove(e)}>

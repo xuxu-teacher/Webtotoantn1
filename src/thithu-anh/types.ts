@@ -91,6 +91,8 @@ export interface EngSettings {
   max_attempts: number
   open_at: string
   close_at: string
+  /** chỉ cho xem đáp án sau khi đề đã đóng */
+  key_after_close?: boolean
 }
 
 export const DEFAULT_SETTINGS: EngSettings = {
@@ -142,6 +144,7 @@ export interface QOverride {
 export interface EngAttempt {
   id: string
   exam_id: string
+  token: string
   student_name: string
   class_name: string
   student_no: string

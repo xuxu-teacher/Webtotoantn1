@@ -23,6 +23,7 @@ export function Loading() {
 
 function TopNav() {
   const { teacher, session, signOut } = useAuth()
+  const inEng = useLocation().pathname.startsWith('/thi-anh')
   const name = teacher?.full_name || session?.user.email || ''
   const initials =
     name
@@ -49,7 +50,9 @@ function TopNav() {
           </NavLink>
           <NavLink to="/khbd">Soạn KHBD</NavLink>
           <NavLink to="/cham-phieu">Chấm phiếu</NavLink>
-          <NavLink to="/thi-thu">Thi thử</NavLink>
+          <NavLink to="/thi-thu" className={({ isActive }) => (isActive || inEng ? 'active' : '')}>
+            Thi thử
+          </NavLink>
           <a href="/bang-giang/">Bảng viết</a>
         </nav>
       )}
@@ -70,7 +73,19 @@ function TopNav() {
 }
 
 function Waiting() {
-  const { teacher, session, reloadTeacher } = useAuth()
+  const { teacher, session, reloadTeacher, loadError } = useAuth()
+  if (!teacher && loadError)
+    return (
+      <div className="sh-page">
+        <div className="sh-card narrow">
+          <h2>Chưa tải được hồ sơ giáo viên</h2>
+          <p>{loadError}</p>
+          <button className="sh-btn" onClick={reloadTeacher}>
+            Thử lại
+          </button>
+        </div>
+      </div>
+    )
   return (
     <div className="sh-page">
       <div className="sh-card narrow">
@@ -91,6 +106,7 @@ function Waiting() {
 /** Trang gốc "/": chưa đăng nhập -> Landing; đăng nhập rồi -> khung + Bảng điều khiển */
 export function RootGate({ children }: { children: ReactNode }) {
   const { session, teacher, loading, recovery } = useAuth()
+  const from = (useLocation().state as { from?: string } | null)?.from
   if (!supabaseConfigured) return <Landing />
   if (loading) return <Loading />
   if (recovery && session)
@@ -101,6 +117,8 @@ export function RootGate({ children }: { children: ReactNode }) {
       </div>
     )
   if (!session) return <Landing />
+  // vừa đăng nhập sau khi mở thẳng một phân hệ → quay lại đúng trang đó
+  if (from && from !== '/' && teacher?.approved) return <Navigate to={from} replace />
   return (
     <div className="sh">
       <TopNav />

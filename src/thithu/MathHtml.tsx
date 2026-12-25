@@ -8,7 +8,50 @@ import { useEffect, useRef } from 'react'
 type MJ = { typesetPromise?: (el?: HTMLElement[]) => Promise<void>; typesetClear?: (el?: HTMLElement[]) => void }
 const mj = (): MJ | undefined => (window as unknown as { MathJax?: MJ }).MathJax
 
+// Dựng công thức theo lô, lần lượt từng lô: MathJax không cho nhiều lượt typeset chạy chồng nhau
+// (đề 22 câu có hàng trăm công thức — gọi chồng thì một số công thức không hiện).
+const queue = new Set<HTMLElement>()
+let running = false
+let waited = 0
+function typeset(el: HTMLElement) {
+  queue.add(el)
+  if (!running) {
+    running = true
+    window.setTimeout(flush, 10)
+  }
+}
+async function flush(): Promise<void> {
+  const M = mj()
+  if (!M?.typesetPromise) {
+    // MathJax chưa tải xong (mạng chậm): đợi tối đa 60 giây
+    if (waited++ < 200) window.setTimeout(flush, 300)
+    else running = false
+    return
+  }
+  while (queue.size) {
+    const els = [...queue].filter((e) => e.isConnected)
+    queue.clear()
+    if (!els.length) break
+    try {
+      M.typesetClear?.(els)
+      await M.typesetPromise(els)
+    } catch {
+      // một công thức sai cú pháp không được làm hỏng các câu khác
+      for (const e of els) await M.typesetPromise([e]).catch(() => {})
+    }
+  }
+  running = false
+}
+
 const ALLOWED = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SUB', 'SUP', 'BR', 'P', 'DIV', 'SPAN', 'IMG', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'UL', 'OL', 'LI', 'CENTER', 'FONT', 'S', 'SMALL', 'MARK', 'HR'])
+
+/**
+ * Dấu "<" trong công thức ($a<b$, $0<x<1$) không phải thẻ HTML: đổi thành &lt; để trình duyệt không nuốt mất phần sau.
+ * Chỉ giữ nguyên "<" khi nó mở đầu một thẻ định dạng viết đầy đủ.
+ */
+const TAG = '(?:b|strong|i|em|u|sub|sup|br|p|div|span|img|table|thead|tbody|tr|td|th|ul|ol|li|center|font|s|small|mark|hr)'
+const LOOSE_LT = new RegExp(`<(?!/?${TAG}(?:\\s[^<>]*)?/?>)`, 'gi')
+const HAS_TAG = new RegExp(`</?${TAG}(?:\\s[^<>]*)?/?>`, 'i')
 
 /** Lọc HTML: chỉ giữ thẻ định dạng cơ bản + ảnh (data:/https:), bỏ mọi script và sự kiện */
 export function sanitize(html: string): string {
@@ -38,8 +81,8 @@ export function sanitize(html: string): string {
 
 /** Chuyển văn bản thường giáo viên gõ (xuống dòng, **đậm**, bảng | a | b |) sang HTML nếu chưa phải HTML */
 export function textToHtml(s: string): string {
-  if (/<\/?(p|div|br|table|img|b|strong|i|em|span|sub|sup)\b/i.test(s)) return s
-  const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  if (HAS_TAG.test(s)) return s.replace(LOOSE_LT, '&lt;')
+  const esc = (t: string) => t.replace(/&(?!(?:lt|gt|amp|quot|nbsp|#\d+);)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const lines = s.split('\n')
   const out: string[] = []
   let i = 0
@@ -71,13 +114,7 @@ export default function MathHtml({ html, className = '', block = false }: { html
     if (!el || last.current === html) return
     last.current = html
     el.innerHTML = sanitize(textToHtml(html || ''))
-    const t = window.setTimeout(() => {
-      const M = mj()
-      if (!ref.current || !M?.typesetPromise) return
-      M.typesetClear?.([ref.current])
-      M.typesetPromise([ref.current]).catch(() => {})
-    }, 10)
-    return () => window.clearTimeout(t)
+    if (/\$|\\[([]/.test(html || '')) typeset(el)
   }, [html])
   const Tag = (block ? 'div' : 'span') as 'div'
   return <Tag ref={ref} className={`tt-math ${className}`} />

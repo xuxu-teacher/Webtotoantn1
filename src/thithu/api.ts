@@ -2,6 +2,8 @@
 import { supabase } from '../cham-phieu/lib/supabase'
 import type { Answer, Attempt, Exam, Paper, Question } from './types'
 import { subjectOf } from './subjects'
+import { gradeAll } from './grade'
+import { NET_MSG, isNetworkError } from '../shell/net'
 
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // bỏ I, O, 0, 1 cho học sinh khỏi gõ nhầm
 export function newRoomCode(): string {
@@ -18,14 +20,41 @@ const missingTable = (msg: string) => /thi_exams|thi_attempts|thi_start|thi_room
 function friendly(e: { message: string } | null): Error {
   const m = e?.message || 'Lỗi không xác định'
   if (missingTable(m)) return new Error('Máy chủ chưa có bảng Thi thử — quản trị viên cần chạy file supabase/schema_thi_thu.sql trong Supabase (SQL Editor).')
-  return new Error(m)
+  return new Error(isNetworkError(m) ? NET_MSG : m)
 }
 
 // ---------------- GIÁO VIÊN ----------------
-export async function listExams(): Promise<Exam[]> {
-  const { data, error } = await supabase.from('thi_exams').select('*').order('created_at', { ascending: false })
+export type ExamRow = Omit<Exam, 'questions' | 'passages'>
+const ROW_COLS = 'id, teacher_id, title, subject, grade, duration_min, shuffle_questions, shuffle_options, show_result, scoring, room_code, is_open, open_at, close_at, created_at, updated_at'
+/** Danh sách đề: không tải nội dung câu hỏi (có ảnh nhúng, rất nặng) để trang mở nhanh */
+export async function listExams(): Promise<ExamRow[]> {
+  const { data, error } = await supabase.from('thi_exams').select(ROW_COLS).order('created_at', { ascending: false })
   if (error) throw friendly(error)
-  return (data || []) as Exam[]
+  return (data || []) as unknown as ExamRow[]
+}
+
+export async function setExamOpen(id: string, is_open: boolean): Promise<void> {
+  const { error } = await supabase.from('thi_exams').update({ is_open }).eq('id', id).select('id').single()
+  if (error) throw friendly(error)
+}
+
+/** Lỗi khiến học sinh không làm được bài — chặn mở phòng; cảnh báo — hỏi lại giáo viên */
+export function examProblems(e: Pick<Exam, 'questions' | 'close_at' | 'open_at'>): { block: string[]; warn: string[] } {
+  const block: string[] = []
+  const warn: string[] = []
+  if (!e.questions.length) block.push('đề chưa có câu hỏi nào')
+  const blank = e.questions.filter((q) => !q.content_html.trim()).length
+  if (blank) block.push(`còn ${blank} câu chưa có nội dung (soạn tiếp hoặc xoá các câu trống)`)
+  if (e.close_at && +new Date(e.close_at) < Date.now()) block.push('giờ đóng phòng đã qua — sửa lại hoặc để trống ô "Đóng lúc"')
+  if (e.open_at && e.close_at && +new Date(e.open_at) >= +new Date(e.close_at)) block.push('giờ mở phòng phải trước giờ đóng')
+  const noOpt = e.questions.filter((q) => (q.part === 'mcq' || q.part === 'true_false') && q.content_html.trim() && q.options.some((o) => !o.html.trim())).length
+  if (noOpt) warn.push(`${noOpt} câu còn phương án/ý bỏ trống`)
+  const noKey = e.questions.filter((q) => q.part === 'short_answer' && !(q.correct_answer || '').trim()).length
+  if (noKey) warn.push(`${noKey} câu trả lời ngắn chưa có đáp số (học sinh sẽ bị 0 điểm)`)
+  const rv = e.questions.filter((q) => q.review).length
+  if (rv) warn.push(`${rv} câu đánh dấu "Cần rà" chưa rà xong`)
+  if (e.open_at && +new Date(e.open_at) > Date.now()) warn.push(`học sinh chỉ vào được từ ${new Date(e.open_at).toLocaleString('vi-VN')}`)
+  return { block, warn }
 }
 
 export async function getExam(id: string): Promise<Exam> {
@@ -94,6 +123,28 @@ export async function listAttempts(examId: string): Promise<Attempt[]> {
 export async function setEssayScores(a: Attempt, essay: Record<string, number>): Promise<void> {
   const { error } = await supabase.from('thi_attempts').update({ essay_scores: essay }).eq('id', a.id)
   if (error) throw friendly(error)
+}
+
+/** Quá hạn mà chưa nộp (học sinh đóng máy, mất mạng) */
+export const isOverdue = (a: Attempt) => !a.submitted_at && Date.now() > +new Date(a.deadline) + 2 * 60 * 1000
+
+/** Chấm lại theo đáp án hiện tại; bài quá hạn chưa nộp thì thu theo câu trả lời đã lưu lần cuối */
+export async function regrade(exam: Exam, atts: Attempt[]): Promise<number> {
+  let n = 0
+  for (const a of atts) {
+    const over = isOverdue(a)
+    if (!a.submitted_at && !over) continue
+    const g = gradeAll(exam, a.answers || {})
+    const { error } = await supabase
+      .from('thi_attempts')
+      .update({ ...g, ...(over ? { submitted_at: a.deadline } : {}) })
+      .eq('id', a.id)
+      .select('id')
+      .single()
+    if (error) throw friendly(error)
+    n++
+  }
+  return n
 }
 
 export async function deleteAttempt(id: string): Promise<void> {

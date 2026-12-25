@@ -5,6 +5,7 @@ import './thithu-anh.css'
 import { createExamFromParsed, deleteExam, duplicateExam, examLink, fmt, listExams } from './api'
 import { parseEnglishDocx } from './parseDocx'
 import type { EngExam } from './types'
+import { copyText } from '../shell/net'
 
 const SAMPLE = '/mau/De_mau_Tieng_Anh_chuan.docx'
 
@@ -67,7 +68,7 @@ export default function EngList() {
     }
   }
   const copy = (slug: string) =>
-    navigator.clipboard?.writeText(examLink(slug)).then(() => {
+    copyText(examLink(slug)).then(() => {
       setCopied(slug)
       setTimeout(() => setCopied(''), 1500)
     })

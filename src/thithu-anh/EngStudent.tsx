@@ -9,11 +9,12 @@ import './thithu-anh.css'
 import ExamPaperView, { buildLayout } from './ExamPaper'
 import type { PaperQ } from './ExamPaper'
 import type { RoomInfo, StartRes, SubmitRes } from './api'
-import { fmt, resumeAttempt, roomInfo, saveAnswers, startAttempt, submitAttempt } from './api'
+import { fmt, resumeAttempt, resumeByCode, roomInfo, saveAnswers, startAttempt, submitAttempt } from './api'
 import type { EngQuestion } from './types'
+import { isNetworkError, retryNet } from '../shell/net'
 
 const storeKey = (slug: string) => `eng:${slug.toLowerCase()}`
-type Saved = { attempt: string; token: string; answers?: Record<string, string>; flags?: string[]; tabs?: number; name?: string; cls?: string; sbd?: string }
+type Saved = { attempt: string; token: string; answers?: Record<string, string>; flags?: string[]; tabs?: number; name?: string; cls?: string; sbd?: string; client?: string }
 const readSaved = (slug: string): Saved | null => {
   try {
     return JSON.parse(localStorage.getItem(storeKey(slug)) || 'null')
@@ -48,13 +49,18 @@ function Room({ slug }: { slug: string }) {
   const [name, setName] = useState(saved0?.name || '')
   const [cls, setCls] = useState(saved0?.cls || '')
   const [sbd, setSbd] = useState(saved0?.sbd || '')
+  const [codeOpen, setCodeOpen] = useState(false)
+  const [code, setCode] = useState('')
   const [resuming, setResuming] = useState(!!saved0?.attempt)
+  const [offline, setOffline] = useState(false)
+  const [tryNo, setTryNo] = useState(0)
 
   useEffect(() => {
-    roomInfo(slug)
+    setErr('')
+    retryNet(() => roomInfo(slug))
       .then(setInfo)
       .catch((e) => setErr(e.message))
-  }, [slug])
+  }, [slug, tryNo])
 
   // mở lại bài đang làm dở (tải lại trang / mất mạng)
   useEffect(() => {
@@ -63,27 +69,58 @@ function Room({ slug }: { slug: string }) {
       setResuming(false)
       return
     }
-    resumeAttempt(s.attempt, s.token)
+    setOffline(false)
+    setResuming(true)
+    retryNet(() => resumeAttempt(s.attempt, s.token), 4)
       .then(async (r) => {
         if (r.submitted) {
-          const res = await submitAttempt(s.attempt, s.token, r.answers || {}, r.tabs || 0)
+          const res = await retryNet(() => submitAttempt(s.attempt, s.token, r.answers || {}, r.tabs || 0))
           setResult({ r: res, answers: r.answers || {}, session: r })
         } else {
           setInitial({ ...(r.answers || {}), ...(s.answers || {}) })
           setSession(r)
         }
       })
-      .catch(() => writeSaved(slug, null))
+      .catch((e) => {
+        // lỗi mạng: giữ bài trên máy, cho thử lại; chỉ xoá khi máy chủ xác nhận không còn bài này
+        if (isNetworkError((e as Error).message)) setOffline(true)
+        else writeSaved(slug, null)
+      })
       .finally(() => setResuming(false))
-  }, [slug])
+  }, [slug, tryNo])
+  useEffect(() => {
+    if (!offline) return
+    const again = () => setTryNo((x) => x + 1)
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [offline])
 
   async function begin() {
     setErr('')
     setBusy(true)
     try {
-      const r = await startAttempt(slug, name.trim(), cls.trim(), sbd.trim())
+      // ghi mã lần bấm này TRƯỚC khi gửi: mất phản hồi giữa chừng thì lần sau vẫn nhận đúng lượt đã tạo
+      const old = readSaved(slug)
+      const client = !old?.attempt && old?.client ? old.client : [...crypto.getRandomValues(new Uint32Array(4))].map((x) => x.toString(36)).join('')
+      writeSaved(slug, { attempt: '', token: '', name: name.trim(), cls: cls.trim(), sbd: sbd.trim(), client })
+      const r = await retryNet(() => startAttempt(slug, name.trim(), cls.trim(), sbd.trim(), client), 4)
       writeSaved(slug, { attempt: r.attempt, token: r.token, answers: {}, flags: [], tabs: 0, name: name.trim(), cls: cls.trim(), sbd: sbd.trim() })
-      setInitial({})
+      setInitial(r.answers || {})
+      setSession(r)
+    } catch (e) {
+      setErr((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function openByCode() {
+    setErr('')
+    setBusy(true)
+    try {
+      const r = await retryNet(() => resumeByCode(slug, code))
+      writeSaved(slug, { attempt: r.attempt, token: r.token, answers: r.answers || {}, tabs: r.tabs || 0, name, cls, sbd })
+      setInitial(r.answers || {})
       setSession(r)
     } catch (e) {
       setErr((e as Error).message)
@@ -93,6 +130,17 @@ function Room({ slug }: { slug: string }) {
   }
 
   if (resuming) return <div className="tt"><p className="muted">Đang mở lại bài làm…</p></div>
+
+  if (offline)
+    return (
+      <div className="tt">
+        <div className="center card stack" style={{ padding: 26, textAlign: 'center' }}>
+          <h1>Chưa kết nối được máy chủ</h1>
+          <p className="muted">Bài đang làm dở vẫn còn trên máy này. Kiểm tra Wi-Fi/4G rồi bấm nút dưới đây để làm tiếp — đừng xoá dữ liệu trình duyệt.</p>
+          <button className="b lg" onClick={() => setTryNo((x) => x + 1)}>Mở lại bài làm</button>
+        </div>
+      </div>
+    )
 
   if (result)
     return (
@@ -114,6 +162,10 @@ function Room({ slug }: { slug: string }) {
         slug={slug}
         session={session}
         initial={initial}
+        onStale={() => {
+          setSession(null)
+          setTryNo((x) => x + 1)
+        }}
         onDone={(r, a) => {
           writeSaved(slug, { attempt: session.attempt, token: session.token, answers: a, name, cls, sbd })
           setResult({ r, answers: a, session })
@@ -127,7 +179,15 @@ function Room({ slug }: { slug: string }) {
     <div className="tt">
       <div className="ea-lobby card">
         {!info ? (
-          err ? <div className="err">{err}</div> : <p className="muted">Đang tải thông tin đề thi…</p>
+          err ? (
+            <>
+              <div className="err">{err}</div>
+              <div className="row" style={{ justifyContent: 'center' }}>
+                <a className="b s" href="/thi">Nhập mã khác</a>
+                <button className="b" onClick={() => setTryNo((x) => x + 1)}>Thử lại</button>
+              </div>
+            </>
+          ) : <p className="muted">Đang tải thông tin đề thi…</p>
         ) : (
           <>
             <div className="ea-head">
@@ -179,6 +239,29 @@ function Room({ slug }: { slug: string }) {
                   {busy ? 'Đang vào phòng…' : 'Bắt đầu làm bài'}
                 </button>
                 <p className="muted" style={{ textAlign: 'center' }}>Đồng hồ chạy ngay khi bấm “Bắt đầu”. Bài được tự lưu — nếu lỡ tải lại trang, mở lại link này để làm tiếp.</p>
+                {!codeOpen ? (
+                  <button className="b g" type="button" onClick={() => setCodeOpen(true)}>Đang làm dở trên máy khác? Nhập mã làm tiếp</button>
+                ) : (
+                  <div className="row">
+                    <input
+                      type="text"
+                      className="grow"
+                      value={code}
+                      maxLength={8}
+                      autoComplete="off"
+                      placeholder="Mã làm tiếp (hỏi giáo viên)"
+                      aria-label="Mã làm tiếp"
+                      onChange={(e) => setCode(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          if (code.trim().length >= 6 && !busy) openByCode()
+                        }
+                      }}
+                    />
+                    <button className="b s" type="button" disabled={busy || code.trim().length < 6} onClick={openByCode}>Làm tiếp</button>
+                  </div>
+                )}
               </form>
             )}
           </>
@@ -189,7 +272,7 @@ function Room({ slug }: { slug: string }) {
 }
 
 // ------------------------------------------------------------------------------------------
-function Take({ slug, session, initial, onDone }: { slug: string; session: StartRes; initial: Record<string, string>; onDone: (r: SubmitRes, a: Record<string, string>) => void }) {
+function Take({ slug, session, initial, onDone, onStale }: { onStale: () => void; slug: string; session: StartRes; initial: Record<string, string>; onDone: (r: SubmitRes, a: Record<string, string>) => void }) {
   const paper = session.paper
   const settings = paper.settings || {}
   const layout = useMemo(
@@ -208,6 +291,7 @@ function Take({ slug, session, initial, onDone }: { slug: string; session: Start
   const [err, setErr] = useState('')
   const [tabWarn, setTabWarn] = useState(false)
   const [lowWarn, setLowWarn] = useState(false)
+  const [navOpen, setNavOpen] = useState(false)
   const skew = useRef(+new Date(session.now) - Date.now())
   const deadline = +new Date(session.deadline)
   const ansRef = useRef(answers)
@@ -222,16 +306,62 @@ function Take({ slug, session, initial, onDone }: { slug: string; session: Start
     const s = readSaved(slug)
     writeSaved(slug, { ...(s || {}), attempt: session.attempt, token: session.token, answers, flags, tabs })
   }, [answers, flags, tabs, slug, session])
+  // gửi hỏng thì TỰ gửi lại (2s, 4s, 8s… tối đa 30s, lệch ngẫu nhiên để cả lớp không dồn cùng lúc) và gửi ngay khi có mạng / sắp rời trang
+  const sentRef = useRef(JSON.stringify([session.answers || {}, session.tabs || 0])) // đúng phần máy chủ ĐANG có
+  const sendingRef = useRef(false)
+  const failRef = useRef(0)
+  const timerRef = useRef(0)
+  const staleRef = useRef(onStale)
+  staleRef.current = onStale
+  const push = useCallback(async () => {
+    window.clearTimeout(timerRef.current)
+    if (doneRef.current || sendingRef.current) return
+    const now = JSON.stringify([ansRef.current, tabsRef.current])
+    if (now === sentRef.current) return setSync('ok')
+    sendingRef.current = true
+    let next = -1
+    try {
+      const ok = await saveAnswers(session.attempt, session.token, ansRef.current, tabsRef.current)
+      if (ok) {
+        sentRef.current = now
+        failRef.current = 0
+        const more = JSON.stringify([ansRef.current, tabsRef.current]) !== now
+        setSync(more ? 'saving' : 'ok')
+        if (more) next = 600
+      } else if (!doneRef.current && deadline - (Date.now() + skew.current) > 0) {
+        // máy chủ không nhận dù còn giờ: bài đã nộp ở tab/máy khác → nạp lại trạng thái thật
+        doneRef.current = true
+        staleRef.current()
+      }
+    } catch {
+      setSync('off')
+      next = Math.min(30000, 2000 * 2 ** failRef.current++) * (0.7 + Math.random() * 0.6)
+    }
+    sendingRef.current = false
+    if (next >= 0) timerRef.current = window.setTimeout(push, next)
+  }, [session, deadline])
   useEffect(() => {
-    if (doneRef.current) return
-    setSync('saving')
-    const t = setTimeout(() => {
-      saveAnswers(session.attempt, session.token, ansRef.current, tabsRef.current)
-        .then((ok) => setSync(ok ? 'ok' : 'off'))
-        .catch(() => setSync('off'))
-    }, 1200)
-    return () => clearTimeout(t)
-  }, [answers, tabs, session])
+    if (JSON.stringify([answers, tabs]) === sentRef.current) return
+    setSync((s) => (s === 'off' ? s : 'saving'))
+    window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(push, 1000 + Math.random() * 600)
+  }, [answers, tabs, push])
+  useEffect(() => {
+    const now = () => {
+      failRef.current = 0
+      push()
+    }
+    const hide = () => document.visibilityState === 'hidden' && now()
+    window.addEventListener('online', now)
+    window.addEventListener('pagehide', now)
+    document.addEventListener('visibilitychange', hide)
+    return () => {
+      window.clearTimeout(timerRef.current)
+      window.removeEventListener('online', now)
+      window.removeEventListener('pagehide', now)
+      document.removeEventListener('visibilitychange', hide)
+    }
+  }, [push])
 
   const submit = useCallback(async () => {
     if (doneRef.current) return
@@ -245,7 +375,7 @@ function Take({ slug, session, initial, onDone }: { slug: string; session: Start
         return
       } catch (e) {
         setErr(`Chưa gửi được bài (${(e as Error).message}). Đang thử lại…`)
-        await new Promise((r) => setTimeout(r, 1500 * (i + 1)))
+        await new Promise((r) => setTimeout(r, 1200 * 2 ** i * (0.6 + Math.random() * 0.8)))
       }
     }
     doneRef.current = false
@@ -357,8 +487,10 @@ function Take({ slug, session, initial, onDone }: { slug: string; session: Start
             </div>
           </main>
 
-          <aside className="nav card">
-            <div className="navl">Bảng câu hỏi</div>
+          <aside className={`nav card ${navOpen ? 'open' : ''}`}>
+            <button type="button" className="navl" aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}>
+              Bảng câu hỏi <span className="navn">đã làm {nDone}/{flat.length}</span>
+            </button>
             {(['A', 'B'] as const).map((part) => {
               const list = flat.filter((p) => p.part === part)
               if (!list.length) return null
@@ -370,7 +502,10 @@ function Take({ slug, session, initial, onDone }: { slug: string; session: Start
                       <button
                         key={p.q.id}
                         className={`${done(p.q.id) ? 'done' : ''} ${flags.includes(p.q.id) ? 'flag' : ''}`}
-                        onClick={() => document.getElementById(`q-${p.no}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                        onClick={() => {
+                          setNavOpen(false)
+                          setTimeout(() => document.getElementById(`q-${p.no}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 30)
+                        }}
                       >
                         {p.no}
                       </button>

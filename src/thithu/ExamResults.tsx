@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import MathHtml from './MathHtml'
-import { deleteAttempt, fmtScore, getExam, listAttempts, roomLink, setEssayScores } from './api'
+import { deleteAttempt, fmtScore, getExam, isOverdue, listAttempts, regrade, roomLink, setEssayScores } from './api'
 import { subjectOf } from './subjects'
 import type { Attempt, Exam, Question, TrueFalseOption } from './types'
 import { PART_ORDER, ROMAN } from './types'
@@ -28,6 +28,8 @@ export default function ExamResults() {
   const [cls, setCls] = useState('')
   const [grading, setGrading] = useState<Attempt | null>(null)
   const [view, setView] = useState<Attempt | null>(null)
+  const [msg, setMsg] = useState('')
+  const [regrading, setRegrading] = useState(false)
 
   const load = () => {
     getExam(id).then(setExam).catch((e) => setErr(e.message))
@@ -131,6 +133,23 @@ export default function ExamResults() {
     }
   }
 
+  async function doRegrade() {
+    if (!exam || !atts) return
+    const over = atts.filter(isOverdue).length
+    if (!confirm(`Chấm lại mọi bài đã nộp theo đáp án hiện tại${over ? ` và thu ${over} bài quá giờ chưa nộp` : ''}?\nĐiểm tự luận đã chấm được giữ nguyên.`)) return
+    setRegrading(true)
+    setErr('')
+    try {
+      const fresh = await getExam(id) // lấy đáp án mới nhất đã lưu
+      const n = await regrade(fresh, await listAttempts(id))
+      setMsg(`Đã chấm lại ${n} bài.`)
+      load()
+    } catch (e) {
+      setErr((e as Error).message)
+    }
+    setRegrading(false)
+  }
+
   if (!exam || !atts)
     return (
       <div className="tt">
@@ -151,6 +170,9 @@ export default function ExamResults() {
         <button className="b s" onClick={load}>
           Làm mới
         </button>
+        <button className="b s" onClick={doRegrade} disabled={regrading || !rows.length} title="Dùng sau khi sửa đáp án, hoặc để thu bài của học sinh quá giờ chưa nộp">
+          {regrading ? 'Đang chấm lại…' : 'Chấm lại / thu bài'}
+        </button>
         <button className="b" onClick={exportXlsx} disabled={!rows.length}>
           Xuất Excel
         </button>
@@ -161,6 +183,8 @@ export default function ExamResults() {
         <span className={`tag ${exam.is_open ? '' : 'off'}`}>{exam.is_open ? 'Đang mở (tự làm mới 20 giây)' : 'Đã đóng'}</span>
       </p>
       {err && <div className="err">{err}</div>}
+      {msg && <div className="ok">{msg}</div>}
+      {atts.some(isOverdue) && <div className="warn">Có {atts.filter(isOverdue).length} học sinh hết giờ mà chưa nộp được (tắt máy, mất mạng). Bấm "Chấm lại / thu bài" để chấm theo câu trả lời đã lưu.</div>}
 
       {classes.length > 1 && (
         <div className="chips" style={{ marginTop: 10 }}>
@@ -276,7 +300,7 @@ export default function ExamResults() {
                     <b>{a.student_name}</b>
                   </td>
                   <td>{a.class_name}</td>
-                  <td>{a.submitted_at ? fmtTime(a.submitted_at) : <span className="tag off">Đang làm</span>}</td>
+                  <td>{a.submitted_at ? fmtTime(a.submitted_at) : <span className="tag off">{isOverdue(a) ? 'Quá giờ' : 'Đang làm'}</span>}</td>
                   <td>{mins(a) ?? '—'}</td>
                   <td style={{ color: a.tab_switches >= 3 ? 'var(--ds-danger)' : undefined, fontWeight: a.tab_switches >= 3 ? 700 : 400 }}>{a.tab_switches}</td>
                   <td>{fmtScore(a.score)}</td>
