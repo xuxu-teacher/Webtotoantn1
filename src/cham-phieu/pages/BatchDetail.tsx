@@ -27,7 +27,6 @@ import {
   isSchoolForm,
   SCHOOL_FORM_LIMITS,
   keyIsComplete,
-  KeyTableItem,
   normalizeConfig,
   countFlagKinds,
   flagKind,
@@ -35,6 +34,7 @@ import {
   matchStudent,
   missingKeyCells,
   nameSimilarity,
+  normMaDe,
   normMaPhach,
   normSoPhach,
   pdfFileToPages,
@@ -60,6 +60,7 @@ import SheetHeaderFields, { useSheetHeader } from '../components/SheetHeaderFiel
 import EssayGrader from '../components/EssayGrader'
 import EnglishGradingGuide from '../components/EnglishGradingGuide'
 import { P3_GRID_MAX, SCHOOL_LIMITS, describeClassPaper, fitsA4, fitsHalfA4 } from '../utils/sheetTemplates'
+import { dbErrorText, saveKey } from '../utils/keyStore'
 import { renderGradedOverlay } from '../utils/overlay'
 import GradedImage from '../components/GradedImage'
 import ResultSummary from '../components/ResultSummary'
@@ -127,7 +128,12 @@ interface QueueItem {
 
 /** Phiếu đáp án đang soạn (thêm mới hoặc sửa) */
 interface KeyDraft {
+  /** số hiệu lượt soạn: kết quả đọc ảnh về trễ chỉ được ghi vào đúng lượt đã gửi ảnh */
+  uid: string
+  /** chỉ có khi bấm "Sửa" một đáp án đã lưu */
   id?: string
+  /** mã cũ còn phiếu chưa chuyển sang mã mới (lần lưu trước lỗi giữa chừng) */
+  oldCodes?: string[]
   maDe: string
   answers: PaperAnswers
   flags: Record<CellId, string>
@@ -152,13 +158,6 @@ function openImage(e: { preventDefault: () => void }, dataUrl: string | undefine
     })
     .catch(() => w?.close())
 }
-
-/** Chuẩn hoá mã đề để so khớp: bỏ khoảng trắng/dấu, không phân biệt hoa thường, bỏ số 0 ở đầu ("0502" = "502") */
-const normMaDe = (v: string | null | undefined) =>
-  String(v ?? '')
-    .toUpperCase()
-    .replace(/[^0-9A-Z]/g, '')
-    .replace(/^0+(?=\d)/, '')
 
 /**
  * Khớp mã đề đọc được trên phiếu với các mã đề ĐÃ CÓ ĐÁP ÁN của đợt chấm.
@@ -339,6 +338,9 @@ export default function TeacherPaperGradingDetail() {
   const [sheets, setSheets] = useState<SheetRow[]>([])
   const [roster, setRoster] = useState<StudentLite[]>([])
   const [loadError, setLoadError] = useState('')
+  // lỗi khi tải lại dữ liệu (đã mở được trang): chỉ báo, KHÔNG xoá dữ liệu đang hiện và hàng đợi chấm
+  const [syncError, setSyncError] = useState('')
+  const loadSeq = useRef(0)
   const [tab, setTab] = useState<'key' | 'grade' | 'result'>('key')
   const [rescoring, setRescoring] = useState(false)
   const [pdfBusy, setPdfBusy] = useState<'' | 'pdf' | 'docx'>('')
@@ -357,10 +359,15 @@ export default function TeacherPaperGradingDetail() {
 
   async function loadAll() {
     if (!batchId) return
+    const seq = ++loadSeq.current
+    const fail = (msg: string) => {
+      if (seq !== loadSeq.current) return
+      if (firstLoad.current) setLoadError(msg)
+      else setSyncError(msg)
+    }
     const { data: b, error } = await supabase.from('paper_batches').select('id, title, class_id, config').eq('id', batchId).single()
-    if (error || !b) return setLoadError(error?.message || 'Không tìm thấy đợt chấm.')
+    if (error || !b) return fail(error ? dbErrorText(error) : 'Không tìm thấy đợt chấm.')
     const c = normalizeConfig((b as Batch).config)
-    setBatch({ ...(b as Batch), config: c })
     const [k, s, r] = await Promise.all([
       supabase.from('paper_keys').select('id, ma_de, answers').eq('batch_id', batchId).order('ma_de'),
       supabase
@@ -371,6 +378,12 @@ export default function TeacherPaperGradingDetail() {
         ? supabase.from('students').select('id, full_name, student_code, stt').eq('class_id', (b as Batch).class_id).order('stt')
         : Promise.resolve({ data: [] as StudentLite[] }),
     ])
+    // Tải lỗi mà coi như "chưa có đáp án / chưa có phiếu" thì sẽ lưu trùng -> giữ dữ liệu cũ và báo lỗi
+    const bad = k.error || s.error || ('error' in r ? r.error : null)
+    if (bad) return fail(dbErrorText(bad))
+    if (seq !== loadSeq.current) return // đã có lần tải mới hơn
+    setSyncError('')
+    setBatch({ ...(b as Batch), config: c })
     const ks = ((k.data as KeyRow[]) || []).map((x) => ({ ...x, answers: fitAnswers(x.answers, c) }))
     setKeys(ks)
     setSheets(((s.data as SheetRow[]) || []).map((x) => ({ ...x, answers: fitAnswers(x.answers, c), score: Number(x.score) })))
@@ -873,7 +886,16 @@ export default function TeacherPaperGradingDetail() {
         {tabBtn('result', '3. Kết quả', sheets.length)}
       </div>
 
-      {tab === 'key' && (
+      {syncError && (
+        <div className="notice err">
+          Chưa tải lại được dữ liệu mới nhất: {syncError}{' '}
+          <button className="btn secondary sm" onClick={() => loadAll()}>
+            ↻ Tải lại
+          </button>
+        </div>
+      )}
+      {/* Luôn gắn để không mất đáp án đang rà (và các mã đề đang chờ) khi chuyển tab */}
+      <div style={{ display: tab === 'key' ? 'block' : 'none' }}>
         <KeySection
           batchId={batch.id}
           teacherId={teacher.id}
@@ -884,7 +906,7 @@ export default function TeacherPaperGradingDetail() {
           wantKey={wantKey}
           onWantKeyDone={() => setWantKey(null)}
         />
-      )}
+      </div>
       {/* Giữ trang chấm luôn được gắn để không mất hàng đợi khi chuyển tab */}
       <div style={{ display: tab === 'grade' ? 'block' : 'none' }}>
         <GradeSection
@@ -927,33 +949,79 @@ function KeySection(props: {
   const { batchId, teacherId, cfg, keys, sheets, onChanged, wantKey, onWantKeyDone } = props
   const bubble = isBubbleSheet(cfg)
   const [draft, setDraft] = useState<KeyDraft | null>(null)
-  const [pending, setPending] = useState<KeyTableItem[]>([]) // các mã đề đọc được từ bảng đáp án, chờ rà lần lượt
+  const [pending, setPending] = useState<KeyDraft[]>([]) // các mã đề chờ rà lần lượt (đọc từ bảng đáp án, hoặc đang nhập dở)
   const [camera, setCamera] = useState(false)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false) // khoá ngay lập tức, không chờ vẽ lại nút
+  const [tableBusy, setTableBusy] = useState(false)
   const [tableMsg, setTableMsg] = useState('')
   const [pages, setPages] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const tableRef = useRef<HTMLInputElement>(null)
 
+  // giá trị mới nhất cho các việc chạy nền (đọc bảng đáp án)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const pendingRef = useRef(pending)
+  pendingRef.current = pending
+
+  // Đổi cấu trúc đề (VD bật thêm Phần III) khi đang nhập dở: chỉnh số ô theo cấu trúc mới để nhập tiếp được
+  useEffect(() => {
+    const fit = (d: KeyDraft): KeyDraft => ({ ...d, answers: fitAnswers(d.answers, cfg) })
+    setDraft((d) => (d ? fit(d) : d))
+    setPending((p) => p.map(fit))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg.n1, cfg.n2, cfg.n3, cfg.sheet])
+
+  const blank = (maDe = ''): KeyDraft => ({ uid: newUid(), maDe, answers: emptyAnswers(cfg), flags: {}, reading: false, error: '' })
+  const ofKey = (k: KeyRow): KeyDraft => ({ ...blank(k.ma_de), id: k.id, answers: k.answers })
+
+  /** Đáp án đang nhập dở (chưa lưu) thì cất vào hàng chờ trước khi mở mã khác — không để mất */
+  function parked(): KeyDraft[] {
+    const d = draftRef.current
+    if (!d || d.id) return []
+    const touched = !!d.sources?.length || missingKeyCells(d.answers, cfg).length < missingKeyCells(emptyAnswers(cfg), cfg).length
+    return touched ? [{ ...d, reading: false }] : []
+  }
+
   function startNew() {
-    setDraft({ maDe: '', answers: emptyAnswers(cfg), flags: {}, reading: false, error: '' })
+    setDraft(blank())
+  }
+
+  function startEdit(k: KeyRow) {
+    if (savingRef.current) return
+    const keep = parked()
+    if (keep.length) setPending((p) => [...keep, ...p])
+    setDraft(ofKey(k))
+  }
+
+  /** Mở mã kế tiếp trong hàng chờ, hết thì đóng ô nhập */
+  function openNext() {
+    const [next, ...rest] = pendingRef.current
+    setPending(rest)
+    setDraft(next || null)
   }
 
   // Được gọi từ tab Chấm phiếu ("+ Nhập đáp án mã 503"): mở sẵn ô nhập đáp án với mã đề đó
   useEffect(() => {
-    if (!wantKey) return
-    const old = keys.find((k) => normMaDe(k.ma_de) === normMaDe(wantKey.maDe))
-    setDraft(
-      old
-        ? { id: old.id, maDe: old.ma_de, answers: old.answers, flags: {}, reading: false, error: '' }
-        : { maDe: wantKey.maDe, answers: emptyAnswers(cfg), flags: {}, reading: false, error: '' },
-    )
+    if (!wantKey || saving) return
+    const want = normMaDe(wantKey.maDe)
     onWantKeyDone?.()
+    if (draft && normMaDe(draft.maDe) === want) return // đang mở đúng mã này
+    const keep = parked()
+    const old = keys.find((k) => normMaDe(k.ma_de) === want)
+    const waiting = pending.find((p) => normMaDe(p.maDe) === want)
+    setPending([...keep, ...pending.filter((p) => p !== waiting)])
+    setDraft(old ? ofKey(old) : waiting || blank(wantKey.maDe))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantKey])
+  }, [wantKey, saving])
 
   async function readKeyImage(dataUrl: string) {
-    setDraft((d) => (d ? { ...d, dataUrl, reading: true, error: '' } : d))
+    const uid = draftRef.current?.uid
+    if (!uid) return
+    // chỉ ghi vào đúng lượt soạn đã gửi ảnh (giáo viên có thể đã chuyển sang mã khác trong lúc chờ)
+    const patch = (fn: (d: KeyDraft) => KeyDraft) => setDraft((d) => (d && d.uid === uid ? fn(d) : d))
+    patch((d) => ({ ...d, dataUrl, reading: true, error: '' }))
     try {
       // Đáp án quan trọng nhất -> luôn đọc 2 lần đối chiếu
       // phiếu Tiếng Anh: luôn cho AI đọc chữ viết Phần B (đáp án tự luận) dù đợt chấm đang chấm tay
@@ -965,11 +1033,14 @@ function KeySection(props: {
       // đáp án không mang điểm chấm tay
       const answers: PaperAnswers = { ...r.answers }
       delete answers.p3Score
-      setDraft((d) =>
-        d ? { ...d, answers, flags, maDe: d.maDe || r.maDe, reading: false, dataUrl: r.overlay || dataUrl } : d,
-      )
+      patch((d) => {
+        const typed = d.maDe.trim()
+        if (typed && normMaDe(r.maDe) && normMaDe(typed) !== normMaDe(r.maDe))
+          flags['made'] = `Ô mã đề đang ghi ${typed} nhưng phiếu đáp án ghi ${r.maDe} — kiểm tra lại`
+        return { ...d, answers, flags, maDe: typed || r.maDe, reading: false, dataUrl: r.overlay || dataUrl }
+      })
     } catch (e) {
-      setDraft((d) => (d ? { ...d, reading: false, error: (e as Error).message } : d))
+      patch((d) => ({ ...d, reading: false, error: (e as Error).message }))
     }
   }
 
@@ -1003,6 +1074,7 @@ function KeySection(props: {
     e.target.value = ''
     if (!files.length) return
     setTableMsg('Đang mở file…')
+    setTableBusy(true)
     try {
       let imgs: KeyPage[] = []
       for (const f of files) {
@@ -1035,36 +1107,38 @@ function KeySection(props: {
       setTableMsg(
         `Đọc được ${found.length} mã đề: ${found.map((k) => k.maDe || '(không ghi mã)').join(', ')}. Rà từng mã đề rồi bấm Lưu.`,
       )
-      const [first, ...rest] = found
-      setPending(rest)
-      openItem(first)
+      const items = found.map<KeyDraft>((it) => {
+        const old = normMaDe(it.maDe) ? keys.find((k) => normMaDe(k.ma_de) === normMaDe(it.maDe)) : undefined
+        return {
+          ...blank(it.maDe),
+          answers: it.answers,
+          flags: it.flags,
+          sources: it.sources,
+          error: old ? `Mã đề ${old.ma_de} đã có đáp án — lưu sẽ thay đáp án cũ.` : '',
+        }
+      })
+      // trong lúc chờ AI, giáo viên có thể đã mở ô nhập khác -> xếp vào hàng chờ, không ghi đè
+      const [first, ...rest] = items
+      if (draftRef.current) setPending((p) => [...p, ...items])
+      else {
+        setPending((p) => [...rest, ...p])
+        setDraft(first)
+      }
     } catch (err) {
       setTableMsg((err as Error).message)
+    } finally {
+      setTableBusy(false)
     }
   }
 
-  function openItem(it: KeyTableItem | undefined) {
-    if (!it) return setDraft(null)
-    const old = keys.find((k) => k.ma_de === it.maDe)
-    setDraft({
-      id: old?.id,
-      maDe: it.maDe,
-      answers: it.answers,
-      flags: it.flags,
-      sources: it.sources,
-      reading: false,
-      error: old ? `Mã đề ${it.maDe} đã có đáp án — lưu sẽ thay đáp án cũ.` : '',
-    })
-  }
-
   async function save() {
-    if (!draft) return
-    const maDe = draft.maDe.trim()
+    if (!draft || draft.reading || savingRef.current) return
+    const maDe = draft.maDe.trim().replace(/\s+/g, ' ')
     const miss = missingKeyCells(draft.answers, cfg)
     const bad = invalidShortKeys(draft.answers, cfg)
     const errs: string[] = []
     if (!maDe) errs.push('Chưa nhập mã đề.')
-    if (keys.some((k) => normMaDe(k.ma_de) === normMaDe(maDe) && k.id !== draft.id)) errs.push(`Mã đề ${maDe} đã có đáp án.`)
+    else if (!normMaDe(maDe)) errs.push('Mã đề phải có chữ số hoặc chữ cái (VD: 1203).')
     if (miss.length) errs.push(`Còn trống: ${miss.join(', ')}.`)
     if (bad.length) errs.push(`Đáp án Phần 3 không phải số: ${bad.join(', ')}.`)
     if (Object.keys(draft.flags).length) errs.push('Còn ô tô vàng chưa rà — kiểm tra rồi bấm "Đã rà xong các ô vàng".')
@@ -1079,53 +1153,51 @@ function KeySection(props: {
     )
       return
 
+    savingRef.current = true
     setSaving(true)
-    // đáp án không mang điểm chấm tay (trường p3Score chỉ dùng cho bài làm phiếu Tiếng Anh)
-    const keyAnswers: PaperAnswers = { ...draft.answers }
-    delete keyAnswers.p3Score
-    const payload = { batch_id: batchId, teacher_id: teacherId, ma_de: maDe, answers: keyAnswers }
-    const old = draft.id ? keys.find((k) => k.id === draft.id) : undefined
-    const res = draft.id
-      ? await supabase.from('paper_keys').update(payload).eq('id', draft.id)
-      : await supabase.from('paper_keys').insert(payload)
-    if (res.error) {
+    try {
+      const res = await saveKey(supabase, {
+        batchId,
+        teacherId,
+        cfg,
+        editId: draft.id,
+        maDe,
+        answers: draft.answers,
+        oldCodes: draft.oldCodes,
+        confirmReplace: (m) => {
+          const n = sheets.filter((s) => s.ma_de === m).length
+          return confirm(`Mã đề ${m} đã có đáp án khác. Thay bằng đáp án này${n ? ` và chấm lại ${n} phiếu đã lưu` : ''}?`)
+        },
+      })
+      if (res.status === 'cancelled') return
+      if (res.status === 'error') return setDraft({ ...draft, error: res.message })
+      // Chờ danh sách mã đề tải xong rồi mới mở khoá nút Lưu (tránh bấm lần 2 chèn trùng mã đề)
+      await onChanged()
+      if (res.status === 'partial') return setDraft({ ...draft, id: res.id, maDe: res.maDe, oldCodes: res.oldCodes, error: res.message })
+      openNext()
+      setTableMsg(`✓ Đã lưu đáp án mã đề ${res.maDe}${res.rescored ? `, chấm lại ${res.rescored} phiếu theo đáp án này` : ''}.`)
+    } catch (e) {
+      setDraft({ ...draft, error: dbErrorText(e as Error) })
+    } finally {
+      savingRef.current = false
       setSaving(false)
-      return setDraft({ ...draft, error: res.error.message })
     }
-
-    // Sửa đáp án / đổi mã đề -> chấm lại các phiếu đã lưu của mã đề đó
-    const affected = sheets.filter((s) => s.ma_de === (old?.ma_de ?? maDe))
-    if (affected.length) {
-      for (const s of affected) {
-        const sc = scorePaper(s.answers, draft.answers, cfg)
-        await supabase
-          .from('paper_sheets')
-          .update({
-            ma_de: maDe,
-            score: sc.total,
-            part_scores: { p1: sc.p1, p2: sc.p2, p3: sc.p3, total: sc.total, max: sc.max },
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', s.id)
-      }
-      alert(`Đã chấm lại ${affected.length} phiếu của mã đề ${maDe} theo đáp án mới.`)
-    }
-    setSaving(false)
-    await onChanged()
-    // còn mã đề đọc từ bảng đáp án -> mở mã kế tiếp
-    if (pending.length) {
-      const [next, ...rest] = pending
-      setPending(rest)
-      openItem(next)
-    } else setDraft(null)
   }
 
   async function remove(k: KeyRow) {
     const n = sheets.filter((s) => s.ma_de === k.ma_de).length
     if (n) return alert(`Mã đề ${k.ma_de} đã có ${n} phiếu chấm. Xoá các phiếu đó ở tab Kết quả trước.`)
     if (!confirm(`Xoá đáp án mã đề ${k.ma_de}?`)) return
+    // đếm lại trong CSDL: có thể vừa chấm thêm ở máy khác
+    const c = await supabase.from('paper_sheets').select('id', { count: 'exact', head: true }).eq('batch_id', batchId).eq('ma_de', k.ma_de)
+    if (c.error) return alert(dbErrorText(c.error))
+    if (c.count) {
+      await onChanged()
+      return alert(`Mã đề ${k.ma_de} đã có ${c.count} phiếu chấm. Xoá các phiếu đó ở tab Kết quả trước.`)
+    }
     const { error } = await supabase.from('paper_keys').delete().eq('id', k.id)
-    if (error) return alert(error.message)
+    if (error) return alert(dbErrorText(error))
+    if (draftRef.current?.id === k.id) openNext()
     await onChanged()
   }
 
@@ -1192,11 +1264,12 @@ function KeySection(props: {
               <span style={{ color: 'var(--muted)', fontSize: 13 }}>{sheets.filter((s) => s.ma_de === k.ma_de).length} phiếu đã chấm</span>
               <button
                 className="btn secondary sm"
-                onClick={() => setDraft({ id: k.id, maDe: k.ma_de, answers: k.answers, flags: {}, reading: false, error: '' })}
+                disabled={saving}
+                onClick={() => startEdit(k)}
               >
                 Sửa
               </button>
-              <button className="btn danger soft sm" onClick={() => remove(k)}>
+              <button className="btn danger soft sm" disabled={saving} onClick={() => remove(k)}>
                 Xoá
               </button>
             </div>
@@ -1210,8 +1283,8 @@ function KeySection(props: {
             </button>
             {bubble && (
               <>
-                <button className="btn accent" onClick={() => tableRef.current?.click()}>
-                  📄 Đọc bảng đáp án (PDF / ảnh)
+                <button className="btn accent" disabled={tableBusy} onClick={() => tableRef.current?.click()}>
+                  {tableBusy ? 'Đang đọc bảng đáp án…' : '📄 Đọc bảng đáp án (PDF / ảnh)'}
                 </button>
                 <div style={{ width: 150 }}>
                   <label style={{ fontSize: 12 }}>Trang (PDF dài)</label>
@@ -1228,12 +1301,13 @@ function KeySection(props: {
       {draft && (
         <div className="card accent">
           <h2>{draft.id ? `Sửa đáp án mã đề ${draft.maDe}` : 'Thêm đáp án mã đề'}</h2>
-          {pending.length > 0 && <p className="badge">Còn {pending.length} mã đề đọc từ bảng đáp án chờ rà sau mã này</p>}
+          {pending.length > 0 && <p className="badge">Còn {pending.length} mã đề chờ rà sau mã này: {pending.map((p) => p.maDe || '(chưa có mã)').join(', ')}</p>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
             <div style={{ width: 160 }}>
               <label>Mã đề</label>
               <input
                 value={draft.maDe}
+                disabled={saving}
                 onChange={(e) => {
                   const flags = { ...draft.flags }
                   delete flags['made']
@@ -1243,10 +1317,10 @@ function KeySection(props: {
                 style={draft.flags['made'] ? { background: '#fef3c7', borderColor: '#f59e0b' } : undefined}
               />
             </div>
-            <button className="btn accent" onClick={() => setCamera(true)} disabled={draft.reading} style={{ marginBottom: 12 }}>
+            <button className="btn accent" onClick={() => setCamera(true)} disabled={draft.reading || saving} style={{ marginBottom: 12 }}>
               📸 Chụp phiếu đáp án
             </button>
-            <button className="btn secondary" onClick={() => fileRef.current?.click()} disabled={draft.reading} style={{ marginBottom: 12 }}>
+            <button className="btn secondary" onClick={() => fileRef.current?.click()} disabled={draft.reading || saving} style={{ marginBottom: 12 }}>
               🖼 Chọn ảnh / file scan
             </button>
             <input ref={fileRef} type="file" accept="image/*,application/pdf" style={{ display: 'none' }} onChange={onFile} />
@@ -1274,7 +1348,7 @@ function KeySection(props: {
                 value={draft.answers}
                 flags={draft.flags}
                 isKey
-                onChange={(v) => setDraft({ ...draft, answers: v, flags: clearChangedFlags(draft.answers, v, draft.flags, cfg) })}
+                onChange={saving ? undefined : (v) => setDraft({ ...draft, answers: v, flags: clearChangedFlags(draft.answers, v, draft.flags, cfg) })}
               />
               <p style={{ fontSize: 12.5, margin: '6px 0 0', wordBreak: 'break-word' }}>
                 <b>Đáp án dạng chữ:</b> {answersToText(draft.answers)}
@@ -1289,13 +1363,8 @@ function KeySection(props: {
             </button>
             <button
               className="btn secondary"
-              onClick={() => {
-                if (pending.length) {
-                  const [next, ...rest] = pending
-                  setPending(rest)
-                  openItem(next)
-                } else setDraft(null)
-              }}
+              disabled={saving}
+              onClick={openNext}
             >
               {pending.length ? 'Bỏ mã này' : 'Huỷ'}
             </button>
@@ -1635,7 +1704,19 @@ function GradeSection(props: {
     return errs
   }
 
+  // phiếu đang lưu: chặn bấm Lưu 2 lần (phiếu cắt phách không có ràng buộc trùng trong CSDL nên sẽ thành 2 bài)
+  const savingUids = useRef(new Set<string>())
   async function saveItem(it: QueueItem, silent = false, driveErr0?: string): Promise<boolean> {
+    if (savingUids.current.has(it.uid)) return false
+    savingUids.current.add(it.uid)
+    try {
+      return await writeItem(it, silent, driveErr0)
+    } finally {
+      savingUids.current.delete(it.uid)
+    }
+  }
+
+  async function writeItem(it: QueueItem, silent: boolean, driveErr0?: string): Promise<boolean> {
     const errs = readyToSave(it)
     if (errs.length) {
       if (!silent) update(it.uid, { error: errs.join(' ') })
@@ -1727,7 +1808,19 @@ function GradeSection(props: {
       return setMsg(`Chưa có phiếu nào đủ điều kiện lưu (đã có ${phach ? 'phách' : 'học sinh'}, mã đề và rà hết ô vàng).`)
     const driveErr = await ensureDrive()
     let ok = 0
-    for (const it of ready) if (await saveItem(it, true, driveErr)) ok++
+    // hai phiếu trùng phách trong cùng lượt "Lưu tất cả": chỉ lưu phiếu đầu, phiếu sau báo để rà
+    const done = new Set<string>()
+    for (const it of ready) {
+      const pk = `${normMaPhach(it.maPhach)}|${normSoPhach(it.soPhach)}`
+      if (phach && done.has(pk)) {
+        update(it.uid, { error: 'Phách này trùng với một phiếu vừa lưu trong lượt này — kiểm tra lại mã phách / số phách.' })
+        continue
+      }
+      if (await saveItem(it, true, driveErr)) {
+        ok++
+        done.add(pk)
+      }
+    }
     setMsg(`Đã lưu ${ok}/${ready.length} phiếu.`)
     await onSaved()
   }
