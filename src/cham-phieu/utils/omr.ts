@@ -990,6 +990,22 @@ export function normMaPhach(s?: string | null): string {
   return (s || '').replace(/\s+/g, '').toUpperCase()
 }
 
+/** Chuẩn hoá mã đề để so khớp: bỏ khoảng trắng/dấu, không phân biệt hoa thường, bỏ số 0 ở đầu ("0502" = "502") */
+export const normMaDe = (v: string | null | undefined) =>
+  String(v ?? '')
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .replace(/^0+(?=\d)/, '')
+
+/** Bỏ chữ "Mã đề" AI hay chép kèm: "Mã đề: 1203" -> "1203" */
+export function cleanMaDe(v: unknown): string {
+  return String(v ?? '')
+    .normalize('NFC')
+    .trim()
+    .replace(/^(?:mã\s*đề(?:\s*thi)?|mã|đề)[\s.:–-]*(?=[0-9A-Za-z])/i, '')
+    .trim()
+}
+
 async function loadRgba(dataUrl: string): Promise<{ rgba: Uint8ClampedArray; w: number; h: number }> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image()
@@ -1520,7 +1536,7 @@ function parseKeyTable(raw: any, cfg: PaperConfig): KeyTableItem[] {
   return asArray(raw?.keys).map((k0) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const k = k0 as any
-    const maDe = String(k?.ma_de ?? '').trim()
+    const maDe = cleanMaDe(k?.ma_de)
     const parsed = parseAiRead({ p1: k?.p1, p2: k?.p2, p3: k?.p3 }, cfg)
     const flags = { ...parsed.flags }
     // Đối chiếu với đoạn chép nguyên văn
@@ -1540,7 +1556,7 @@ function parseKeyTable(raw: any, cfg: PaperConfig): KeyTableItem[] {
     }
     for (const u of unc) {
       const [m, cell] = u.includes(':') ? u.split(':') : ['', u]
-      if (m.trim() !== maDe && m.trim() !== '') continue
+      if (m.trim() !== '' && normMaDe(cleanMaDe(m)) !== normMaDe(maDe)) continue
       const id = normalizeCellId(cell)
       if (id && !flags[id]) flags[id] = 'AI không chắc khi đọc bảng đáp án'
     }
@@ -1550,10 +1566,19 @@ function parseKeyTable(raw: any, cfg: PaperConfig): KeyTableItem[] {
 
 function mergeKeyItems(list: KeyTableItem[], cfg: PaperConfig): KeyTableItem[] {
   const map = new Map<string, KeyTableItem>()
+  // mã đề không ghi trong bảng: KHÔNG trộn đáp án của nhiều mã vào nhau — mã trống thứ k của trang này chỉ ghép với mã trống thứ k của trang khác
+  const blanks = new Map<string, number>()
   for (const it of list) {
-    const cur = map.get(it.maDe)
+    let id = normMaDe(it.maDe)
+    if (!id) {
+      const page = it.sources?.[0] || ''
+      const k = (blanks.get(page) || 0) + 1
+      blanks.set(page, k)
+      id = `#${k}`
+    }
+    const cur = map.get(id)
     if (!cur) {
-      map.set(it.maDe, { maDe: it.maDe, answers: fitAnswers(it.answers, cfg), flags: { ...it.flags }, sources: [...(it.sources || [])] })
+      map.set(id, { maDe: it.maDe, answers: fitAnswers(it.answers, cfg), flags: { ...it.flags }, sources: [...(it.sources || [])] })
       continue
     }
     for (const src of it.sources || []) if (!cur.sources!.includes(src)) cur.sources!.push(src)
@@ -1588,7 +1613,7 @@ async function readKeyOnce(body: Record<string, unknown>, cfg: PaperConfig): Pro
   if (ok.length === 2 && ok[0].value.model !== ok[1].value.model) {
     const B = parseKeyTable(ok[1].value.data, cfg)
     for (const a of A) {
-      const b = B.find((x) => x.maDe === a.maDe) || (A.length === 1 && B.length === 1 ? B[0] : undefined)
+      const b = (normMaDe(a.maDe) ? B.find((x) => normMaDe(x.maDe) === normMaDe(a.maDe)) : undefined) || (A.length === 1 && B.length === 1 ? B[0] : undefined)
       if (!b) {
         a.flags['all'] = 'Lần đọc thứ hai không thấy mã đề này — hãy rà kĩ'
         continue
@@ -1601,7 +1626,7 @@ async function readKeyOnce(body: Record<string, unknown>, cfg: PaperConfig): Pro
       delete c.flags['made']
       a.flags = { ...b.flags, ...c.flags }
     }
-    if (B.length > A.length) for (const b of B) if (!A.some((x) => x.maDe === b.maDe)) A.push({ ...b, flags: { ...b.flags, all: 'Chỉ lần đọc thứ hai thấy mã đề này — hãy rà kĩ' } })
+    if (B.length > A.length) for (const b of B) if (!A.some((x) => normMaDe(x.maDe) === normMaDe(b.maDe))) A.push({ ...b, flags: { ...b.flags, all: 'Chỉ lần đọc thứ hai thấy mã đề này — hãy rà kĩ' } })
   } else {
     for (const a of A) a.flags['all'] = a.flags['all'] || 'Chỉ đọc được 1 lần (không có model thứ hai để đối chiếu) — hãy rà kĩ'
   }
@@ -1662,7 +1687,9 @@ export async function readKeyTable(pagesIn: (string | KeyPage)[], cfg: PaperConf
   for (let p = 0; p < pages.length; p++) {
     onProgress?.(p + 1)
     try {
-      const A = await readKeyOnce({ image: strip64(pages[p].img), text: texts[p], mode: 'keytable', kind: cfg.sheet, n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg)
+      // ảnh 1 trang quá nặng thì máy chủ từ chối -> nén lại trước khi gửi
+      const img = strip64(pages[p].img).length > MAX_BODY ? await shrinkJpeg(pages[p].img, 2200, 0.8) : pages[p].img
+      const A = await readKeyOnce({ image: strip64(img), text: texts[p], mode: 'keytable', kind: cfg.sheet, n1: cfg.n1, n2: cfg.n2, n3: cfg.n3 }, cfg)
       for (const a of A) {
         a.sources = [pages[p].img]
         // trang không ghi mã đề (bảng bị ngắt trang) -> không tự ghép, bắt giáo viên rà
