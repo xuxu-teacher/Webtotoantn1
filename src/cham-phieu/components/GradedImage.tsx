@@ -28,6 +28,7 @@ function useDraw(
   p: Props,
   show: boolean,
   active: boolean,
+  maxW = Infinity,
 ): boolean {
   const [ready, setReady] = useState(false)
   const { base, geo, answers, answerKey, flags, cfg } = p
@@ -38,10 +39,13 @@ function useDraw(
       .then((img) => {
         const c = canvas.current
         if (!alive || !c) return
-        c.width = geo.w
-        c.height = geo.h
+        // ảnh nhỏ trong thẻ chỉ cần đủ nét để xem — vẽ cỡ đầy đủ cho mấy chục phiếu làm iPhone hết bộ nhớ
+        const k = Math.min(1, maxW / geo.w)
+        c.width = Math.round(geo.w * k)
+        c.height = Math.round(geo.h * k)
         const ctx = c.getContext('2d')
         if (!ctx) return
+        ctx.setTransform(k, 0, 0, k, 0, 0)
         ctx.drawImage(img, 0, 0, geo.w, geo.h)
         if (show && answers) drawGrades(ctx, geo, answers, answerKey, flags || {}, cfg)
         setReady(true)
@@ -50,7 +54,14 @@ function useDraw(
     return () => {
       alive = false
     }
-  }, [active, base, geo, answers, answerKey, flags, cfg, show, canvas])
+  }, [active, base, geo, answers, answerKey, flags, cfg, show, canvas, maxW])
+  // đóng ảnh -> trả bộ nhớ canvas ngay
+  useEffect(() => {
+    const c = canvas.current
+    return () => {
+      if (c) c.width = c.height = 0
+    }
+  }, [canvas, active])
   return ready
 }
 
@@ -87,7 +98,7 @@ export default function GradedImage(props: Props) {
   const hasLayer = !!(base && geo && props.answers)
   const thumb = useRef<HTMLCanvasElement>(null)
   const [open, setOpen] = useState(false)
-  const ready = useDraw(thumb, props, true, hasLayer)
+  const ready = useDraw(thumb, props, true, hasLayer, width * 2)
 
   return (
     <div className="graded-img" style={{ width, maxWidth: '100%' }}>

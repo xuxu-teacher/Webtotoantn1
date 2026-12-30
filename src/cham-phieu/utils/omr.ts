@@ -8,20 +8,14 @@
  * chữ Đ bị đọc thành D/Ð, chữ S bị đọc thành số 5).
  */
 import { supabase } from '../lib/supabase'
-import { Gray, OmrError, Pt, SheetTemplate, applyH, readBubbles, rgbaToGray, warpRegion, BubbleRead } from './bubbleOmr'
-import {
-  ClassCounts,
-  ClassStyle,
-  P3_GRID_MAX,
-  PaperSize,
-  buildClassLayoutFor,
-  classLayout,
-  p3Fillable,
-  resolveClassPaper,
-  schoolTemplate,
-} from './sheetTemplates'
-import { SCHOOL_FORM_LIMITS, schoolFormTemplate } from './schoolForm'
-import { ENGLISH, englishTemplate } from './englishSheet'
+import { Gray, Pt, SheetTemplate, applyH, BubbleRead } from './bubbleOmr'
+import { P3_GRID_MAX, p3Fillable } from './sheetTemplates'
+import { isEnglish, isSchoolForm, p3Bubble, templateFor } from './sheetReader'
+import { readPixels } from './sheetJob'
+import { SCHOOL_FORM_LIMITS } from './schoolForm'
+import { ENGLISH } from './englishSheet'
+
+export { classCounts, isEnglish, isSchoolForm, p3Bubble, templateFor } from './sheetReader'
 
 // ---------------- KIỂU DỮ LIỆU ----------------
 
@@ -77,21 +71,7 @@ export interface PaperConfig {
   p1Frame?: number
 }
 
-/** Đợt chấm dùng mẫu "Phiếu chuẩn dạng trường" do web tạo */
-export function isSchoolForm(cfg: PaperConfig): boolean {
-  return cfg.sheet === 'class' && cfg.form === 'school'
-}
 export { SCHOOL_FORM_LIMITS }
-
-/** Phiếu lớp có Phần III dạng lưới tô ô (đọc bằng máy, không gửi AI) */
-export function p3Bubble(cfg: PaperConfig): boolean {
-  return cfg.sheet === 'class' && !isSchoolForm(cfg) && cfg.p3Mode === 'bubble' && cfg.n3 > 0
-}
-
-/** Số câu + kiểu Phần III để dựng bố cục phiếu lớp */
-export function classCounts(cfg: PaperConfig): ClassCounts {
-  return { n1: cfg.n1, n2: cfg.n2, n3: cfg.n3, p3Mode: cfg.p3Mode, p1Frame: cfg.p1Frame }
-}
 
 /** Giá trị Phần III của ô tô không hợp lệ (tô đúp một cột / chuỗi không phải số) — luôn tính sai */
 export const P3_INVALID = 'INVALID'
@@ -108,11 +88,6 @@ export function skipsP3(cfg: PaperConfig): boolean {
 }
 
 export type SheetKind = 'school' | 'class' | 'english'
-
-/** Đợt chấm dùng phiếu Tiếng Anh (35 trắc nghiệm + 12 tự luận) */
-export function isEnglish(cfg: PaperConfig): boolean {
-  return cfg.sheet === 'english'
-}
 
 /** Chế độ chấm Phần B của phiếu Tiếng Anh (mặc định chấm tay — an toàn khi chữ viết tay khó đọc) */
 export function essayModeOf(cfg: PaperConfig): 'ai' | 'manual' {
@@ -726,6 +701,12 @@ export function matchStudent(readName: string, roster: StudentLite[]): NameMatch
 // ---------------- ẢNH: NÉN, PDF SCAN ----------------
 
 /** Vẽ nguồn ảnh lên canvas, cạnh dài tối đa maxSide, trả về dataURL JPEG */
+/** Trả bộ nhớ của canvas ngay (iPhone giới hạn tổng bộ nhớ canvas, để dồn lại sẽ không chụp / không vẽ được nữa) */
+export function freeCanvas(c: HTMLCanvasElement) {
+  c.width = 0
+  c.height = 0
+}
+
 export function canvasToJpeg(src: CanvasImageSource, w: number, h: number, maxSide = 2000, quality = 0.85): string {
   const scale = Math.min(1, maxSide / Math.max(w, h))
   const c = document.createElement('canvas')
@@ -738,6 +719,9 @@ export function canvasToJpeg(src: CanvasImageSource, w: number, h: number, maxSi
   ctx.drawImage(src, 0, 0, c.width, c.height)
   let url = c.toDataURL('image/jpeg', quality)
   if (url.length > 3_400_000) url = c.toDataURL('image/jpeg', 0.65)
+  freeCanvas(c)
+  // hết bộ nhớ: trình duyệt trả ảnh rỗng "data:," chứ không báo lỗi
+  if (url.length < 1000) throw new Error('Máy không đủ bộ nhớ để tạo ảnh. Lưu các phiếu đã chấm, đóng bớt tab rồi thử lại.')
   return url
 }
 
@@ -974,13 +958,6 @@ export function isBubbleSheet(cfg: PaperConfig): boolean {
   return cfg.sheet === 'school' || cfg.sheet === 'class' || cfg.sheet === 'english'
 }
 
-export function templateFor(cfg: PaperConfig): SheetTemplate {
-  if (cfg.sheet === 'school') return schoolTemplate()
-  if (cfg.sheet === 'english') return englishTemplate()
-  if (isSchoolForm(cfg)) return schoolFormTemplate()
-  return classLayout(classCounts(cfg), cfg.paper, cfg.bigBubbles).template
-}
-
 /** "01" = "1"; mã phách viết hoa, bỏ khoảng trắng — dùng để so khớp phách */
 export function normSoPhach(s?: string | null): string {
   const t = (s || '').replace(/\s+/g, '').toUpperCase()
@@ -1019,7 +996,10 @@ async function loadRgba(dataUrl: string): Promise<{ rgba: Uint8ClampedArray; w: 
   const ctx = c.getContext('2d', { willReadFrequently: true })
   if (!ctx) throw new Error('Trình duyệt không hỗ trợ xử lý ảnh.')
   ctx.drawImage(img, 0, 0)
-  return { rgba: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }
+  const { width: w, height: h } = c
+  const rgba = ctx.getImageData(0, 0, w, h).data
+  freeCanvas(c)
+  return { rgba, w, h }
 }
 
 function grayToCanvas(g: Gray): HTMLCanvasElement {
@@ -1039,109 +1019,9 @@ function grayToCanvas(g: Gray): HTMLCanvasElement {
   return c
 }
 
-/** Số điểm ảnh gốc ứng với 1 đơn vị mẫu (ước lượng theo cạnh trên) */
-function pxPerUnit(H: number[], t: SheetTemplate): number {
-  const [a, b] = t.corners
-  const p = applyH(H, a),
-    q = applyH(H, b)
-  return Math.hypot(q.x - p.x, q.y - p.y) / Math.hypot(b.x - a.x, b.y - a.y)
-}
-
-/**
- * Đọc thất bại: thử xem ảnh có phải LOẠI PHIẾU KIA không (phiếu trường <-> phiếu lớp do web in),
- * để báo đúng lỗi thay vì "không khớp mẫu".
- */
-function mismatchHint(g: Gray, cfg: PaperConfig): string {
-  const isSchool = () => {
-    try {
-      readBubbles(g, schoolTemplate(), { n1: 1, n2: 0 })
-      return true
-    } catch {
-      return false
-    }
-  }
-  const isEnglishImg = () => {
-    try {
-      return readBubbles(g, englishTemplate(), { n1: 1, n2: 0 }).quality >= 0.9
-    } catch {
-      return false
-    }
-  }
-  const SCHOOL = 'PHIẾU CỦA TRƯỜNG (40 – 6 – 8 câu, có 6 ô vuông đen)'
-  const ENG = 'PHIẾU TIẾNG ANH (35 trắc nghiệm + 12 tự luận)'
-  const go = (name: string) => `Bấm "Đổi loại phiếu" ở đầu trang, chọn ${name}, rồi bấm Đọc lại.`
-  const isSchoolFormImg = () => {
-    try {
-      return readBubbles(g, schoolFormTemplate(), { n1: 1, n2: 0 }).quality >= 0.9
-    } catch {
-      return false
-    }
-  }
-  const SFORM = 'PHIẾU CHUẨN DẠNG TRƯỜNG do web tạo (có vùng tô SBD, Mã đề và 10 ô vuông đen)'
-  if (isSchoolForm(cfg)) {
-    // đợt chấm dùng phiếu chuẩn dạng trường nhưng ảnh là phiếu khác
-    if (isSchool())
-      return 'Thấy Phần I, II đúng bố cục phiếu trường nhưng KHÔNG thấy đủ 4 ô vuông đen ở 4 góc ngoài của phiếu chuẩn dạng trường. Nếu là phiếu chuẩn dạng trường do web in: chụp lại lọt trọn từ ô Họ tên / SBD đến hết Phần III. Nếu là phiếu in sẵn của trường: bấm "Đổi loại phiếu" ở đầu trang, chọn phiếu của trường rồi bấm Đọc lại.'
-    if (isEnglishImg()) return `Ảnh này là ${ENG}, nhưng đợt chấm đang dùng mẫu "Phiếu chuẩn dạng trường". ${go('phiếu Tiếng Anh')}`
-    return 'Ảnh không khớp mẫu "Phiếu chuẩn dạng trường": hãy chụp lọt đủ 4 ô vuông đen ở 4 góc khung chấm (trên ô Họ tên và dưới Phần III), thẳng, rõ nét.'
-  }
-  if (cfg.sheet === 'english') {
-    if (isSchool()) return `Ảnh này là ${SCHOOL}, nhưng đợt chấm đang chọn phiếu Tiếng Anh. ${go('phiếu của trường')}`
-    if (isSchoolFormImg()) return `Ảnh này là ${SFORM}, nhưng đợt chấm đang chọn phiếu Tiếng Anh. ${go('phiếu tô ô do web tạo')}`
-    return 'Ảnh không khớp PHIẾU TIẾNG ANH của đợt chấm này: hãy dùng đúng phiếu tải từ trang đợt chấm, chụp lọt trọn tờ giấy (thấy đủ 4 ô vuông đen ở 4 góc và 2 ô ở hai mép giấy ngang Phần B), thẳng, rõ nét.'
-  }
-  if (cfg.sheet === 'class') {
-    if (isEnglishImg()) return `Ảnh này là ${ENG}, nhưng đợt chấm đang dùng phiếu tô ô theo số câu. ${go('phiếu Tiếng Anh')}`
-    if (isSchoolFormImg())
-      return `Ảnh này là ${SFORM}, nhưng đợt chấm đang dùng mẫu phiếu web theo số câu. Đổi "Mẫu phiếu" ở đầu trang sang "Phiếu chuẩn dạng trường" rồi bấm Đọc lại.`
-    // phiếu web tạo nhưng in theo KHỔ khác (nửa trang / 1 trang / ô lớn) với khổ đợt chấm đang dùng
-    const counts = classCounts(cfg)
-    const cur = resolveClassPaper(counts, cfg.paper, cfg.bigBubbles)
-    // phiếu in Phần III kiểu khác (đợt chấm cũ dùng ô viết tay, đợt mới dùng lưới tô) — mã cấu trúc khác nhau
-    if (cfg.n3 > 0) {
-      const other: ClassCounts = { ...counts, p3Mode: counts.p3Mode === 'bubble' ? 'write' : 'bubble' }
-      for (const st of ['xl', 'big', 'std', 'compact'] as ClassStyle[])
-        for (const sz of ['A4', 'A5'] as PaperSize[]) {
-          try {
-            if (readBubbles(g, buildClassLayoutFor(other, sz, st).template, { n1: Math.min(1, cfg.n1), n2: 0 }).quality >= 0.9)
-              return other.p3Mode === 'bubble'
-                ? 'Phiếu này là mẫu MỚI (Phần III tô ô), nhưng đợt chấm này dùng mẫu cũ (Phần III viết tay). Hãy dùng đúng mẫu phiếu tải từ trang đợt chấm này.'
-                : 'Phiếu này là mẫu CŨ (Phần III viết tay), nhưng đợt chấm này dùng mẫu mới (Phần III tô ô). Hãy in lại phiếu từ trang đợt chấm này.'
-          } catch {
-            /* thử kiểu khác */
-          }
-        }
-    }
-    const variants: { size: PaperSize; style: ClassStyle; label: string }[] = [
-      { size: 'A5', style: 'std', label: 'Nửa trang A4' },
-      { size: 'A4', style: 'xl', label: '1 trang A4 (ô lớn)' },
-      { size: 'A4', style: 'big', label: '1 trang A4 (ô lớn)' },
-      { size: 'A4', style: 'std', label: '1 trang A4 (ô chuẩn)' },
-      { size: 'A4', style: 'compact', label: '1 trang A4 (bố cục gọn)' },
-    ]
-    for (const v of variants) {
-      if (v.size === cur.size && v.style === cur.style) continue
-      try {
-        if (readBubbles(g, buildClassLayoutFor(counts, v.size, v.style).template, { n1: Math.min(1, cfg.n1), n2: 0 }).quality >= 0.9)
-          return `Phiếu này in theo khổ "${v.label}", khác khổ của đợt chấm. Bấm "Khổ phiếu" ở đầu trang, chọn đúng khổ đã in rồi bấm Đọc lại.`
-      } catch {
-        /* thử khổ khác */
-      }
-    }
-    if (isSchool()) return `Ảnh này là ${SCHOOL}, nhưng đợt chấm đang chọn "Phiếu tô ô do web tạo". ${go('phiếu của trường')}`
-  } else if (cfg.sheet === 'school') {
-    if (isEnglishImg()) return `Ảnh này là ${ENG}, nhưng đợt chấm đang chọn phiếu của trường. ${go('phiếu Tiếng Anh')}`
-  }
-  return ''
-}
-
 /** Ghép vùng đầu phiếu + Phần III (đã nắn thẳng) thành 1 ảnh JPEG gửi AI */
-function handwritingImage(g: Gray, br: BubbleRead, t: SheetTemplate, withP3: boolean): string {
-  const ppu = pxPerUnit(br.H, t)
-  const parts = t.crops.filter((r) => withP3 || r.id !== 'p3').map((r) => {
-    const scale = Math.min(1500 / r.w, ppu * 1.3)
-    return grayToCanvas(warpRegion(g, br.H, r, scale))
-  })
+function handwritingImage(crops: Gray[]): string {
+  const parts = crops.map(grayToCanvas)
   const W = Math.max(...parts.map((p) => p.width))
   const gap = 16
   const c = document.createElement('canvas')
@@ -1157,18 +1037,19 @@ function handwritingImage(g: Gray, br: BubbleRead, t: SheetTemplate, withP3: boo
     ctx.fillStyle = '#888'
     ctx.fillRect(0, y - gap / 2 - 1, W, 2)
   }
-  return c.toDataURL('image/jpeg', 0.9)
+  parts.forEach(freeCanvas)
+  const url = c.toDataURL('image/jpeg', 0.9)
+  freeCanvas(c)
+  return url
 }
 
 /**
  * Ảnh đối chiếu: phiếu nắn thẳng, khoanh xanh ô máy chọn, khoanh cam hàng cần rà.
  * Trả kèm ảnh nền (chưa vẽ) + toạ độ ô để giao diện vẽ lại lớp chấm đúng/sai khi đã có đáp án.
  */
-function overlayImage(g: Gray, br: BubbleRead, t: SheetTemplate): { overlay: string; base: string; geo: OverlayGeo } {
+function overlayImage(frame: Gray, scale: number, br: BubbleRead, t: SheetTemplate): { overlay: string; base: string; geo: OverlayGeo } {
   const f = t.frame
-  // ảnh đủ nét để phóng to soi lỗi (cạnh dài ~1300 px)
-  const scale = Math.min(1300 / Math.max(f.w, f.h * 0.75), pxPerUnit(br.H, t) * 1.2)
-  const c = grayToCanvas(warpRegion(g, br.H, f, scale))
+  const c = grayToCanvas(frame)
   const base = c.toDataURL('image/jpeg', 0.85)
   const ctx = c.getContext('2d')!
   const X = (x: number) => (x - f.x) * scale
@@ -1231,7 +1112,9 @@ function overlayImage(g: Gray, br: BubbleRead, t: SheetTemplate): { overlay: str
       }
     })
   }
-  return { overlay: c.toDataURL('image/jpeg', 0.82), base, geo }
+  const overlay = c.toDataURL('image/jpeg', 0.82)
+  freeCanvas(c)
+  return { overlay, base, geo }
 }
 
 /** Độ nghiêng (độ) và độ méo phối cảnh của ảnh so với phiếu — để cảnh báo ảnh chụp lệch góc */
@@ -1320,24 +1203,11 @@ export async function readBubbleSheet(
   const eng = isEnglish(cfg)
   // Phần III lưới tô (phiếu lớp mới): máy đọc cùng lúc với Phần I, II — không gửi AI
   const gridP3 = p3Bubble(cfg) && !!t.p3Grid
+  const withP3 = eng ? essayModeOf(cfg) === 'ai' || !!opts.essayText : !skipsP3(cfg) && cfg.n3 > 0 && !gridP3
   const { rgba, w, h } = await loadRgba(dataUrl)
-  const g = rgbaToGray(rgba, w, h, 2200)
-  // ảnh xám GIỮ mực đỏ: số phách / điểm thường viết mực đỏ; dấu ✓ ở ô điểm GV (phiếu Tiếng Anh) thường bằng bút đỏ
-  const gc = rgbaToGray(rgba, w, h, 2200, false)
-  let br: BubbleRead
-  try {
-    br = readBubbles(g, t, {
-      n1: cfg.n1,
-      n2: cfg.n2,
-      n3: gridP3 ? cfg.n3 : 0,
-      ids: isSchoolForm(cfg) || eng,
-      gv: eng ? cfg.n3 : 0,
-      redGray: eng ? gc : undefined,
-    })
-  } catch (e) {
-    if (e instanceof OmrError) throw new Error(mismatchHint(g, cfg) || e.message)
-    throw e
-  }
+  // Dò khung phiếu + đọc ô tô chạy ở luồng phụ: màn hình camera vẫn bấm Chụp được trong lúc đọc
+  const px = await readPixels(rgba, w, h, cfg, withP3)
+  const br = px.br
   const answers = emptyAnswers(cfg)
   answers.p1 = br.p1
   answers.p2 = br.p2
@@ -1353,13 +1223,12 @@ export async function readBubbleSheet(
     else if (sk.tilt > 25 && sk.tilt < 65) why.push(`nghiêng ${Math.round(sk.tilt)}°`)
     flags['img'] = `Ảnh mờ hoặc chụp lệch góc (${why.join(', ')}) — đối chiếu kĩ các ô trên ảnh, nên chụp lại thẳng và rõ hơn`
   }
-  const ov = overlayImage(gc, br, t)
+  const ov = overlayImage(px.frame, px.frameScale, br, t)
   // AI chỉ đọc Phần III khi Phần III là ô VIẾT TAY (phiếu trường, đợt chấm cũ).
   // Phiếu Tiếng Anh: AI chỉ đọc chữ viết Phần B khi chấm máy (hoặc khi đọc phiếu ĐÁP ÁN) — chấm tay thì không tốn lượt AI cho Phần B.
-  const withP3 = eng ? essayModeOf(cfg) === 'ai' || !!opts.essayText : !skipsP3(cfg) && cfg.n3 > 0 && !gridP3
   const n3w = withP3 ? cfg.n3 : 0
 
-  const img = handwritingImage(gc, br, t, withP3).replace(/^data:image\/\w+;base64,/, '')
+  const img = handwritingImage(px.crops).replace(/^data:image\/\w+;base64,/, '')
   const body = { image: img, mode: 'fields', kind: cfg.sheet, n1: cfg.n1, n2: cfg.n2, n3: n3w, p3bubble: gridP3 }
   let fields: FieldsRead | null = null
   let checked = false

@@ -356,7 +356,15 @@ interface Cand extends Pt {
   fill: number
 }
 
+/** Mốc đã tìm của từng ảnh: một ảnh được dò nhiều lần (nhiều cách, nhiều mẫu phiếu) nhưng chỉ cần tìm mốc 1 lần */
+const candCache = new WeakMap<Gray, Cand[]>()
 function markerCandidates(g: Gray): Cand[] {
+  let c = candCache.get(g)
+  if (!c) candCache.set(g, (c = findMarkers(g)))
+  return c
+}
+
+function findMarkers(g: Gray): Cand[] {
   const long = Math.max(g.w, g.h)
   const win = Math.max(15, Math.round(long / 25)) | 1
   const bin = adaptiveBinarize(g, win, 12)
@@ -383,12 +391,28 @@ function markerCandidates(g: Gray): Cand[] {
   return out.slice(0, 90)
 }
 
-/** Phép affine (6 hệ số) biến 3 điểm mẫu -> 3 điểm ảnh: x' = a x + b y + c, y' = d x + e y + f */
-function affine3(src: Pt[], dst: Pt[]): number[] | null {
-  const A = src.map((p) => [p.x, p.y, 1])
-  const sx = solve(A, dst.map((q) => q.x))
-  const sy = solve(A, dst.map((q) => q.y))
-  return sx && sy ? [...sx, ...sy] : null
+/** Đồng hồ (ms) — có cả trong trình duyệt, luồng phụ và khi kiểm thử */
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+/**
+ * Phép affine (6 hệ số) biến 3 điểm mẫu P, Q, R -> 3 điểm ảnh: x' = a x + b y + c, y' = d x + e y + f.
+ * 3 điểm mẫu cố định nên nghịch đảo tính sẵn 1 lần, mỗi bộ điểm ảnh chỉ còn vài phép nhân.
+ */
+function affineSolver(P: Pt, Q: Pt, R: Pt): ((A: Pt, B: Pt, C: Pt) => number[]) | null {
+  const x1 = Q.x - P.x,
+    y1 = Q.y - P.y,
+    x2 = R.x - P.x,
+    y2 = R.y - P.y
+  const det = x1 * y2 - x2 * y1
+  if (Math.abs(det) < 1e-12) return null
+  const one = (a: number, b: number, c: number) => {
+    const u = b - a,
+      v = c - a
+    const kx = (u * y2 - v * y1) / det,
+      ky = (x1 * v - x2 * u) / det
+    return [kx, ky, a - kx * P.x - ky * P.y]
+  }
+  return (A, B, C) => [...one(A.x, B.x, C.x), ...one(A.y, B.y, C.y)]
 }
 
 /** Ma trận đồng nhất từ n ≥ 4 cặp điểm (bình phương tối thiểu, có chuẩn hoá toạ độ cho ổn định số) */
@@ -439,7 +463,7 @@ export function homographyLS(src: Pt[], dst: Pt[]): number[] | null {
  * dự đoán vị trí các mốc còn lại, rồi tính H bằng bình phương tối thiểu trên mọi mốc khớp.
  * Điểm chọn: độ rõ vòng tròn ô tô ở đúng chỗ (chính), số mốc khớp (phụ).
  */
-function locateRobust(g: Gray, t: SheetTemplate, squareOnly = false): { H: number[]; quality: number } {
+function locateRobust(g: Gray, t: SheetTemplate, squareOnly = false, deadline = Infinity): { H: number[]; quality: number } {
   // squareOnly: chỉ xét hình VUÔNG đặc (mốc ■), bỏ ô tròn đã tô — tròn đặc có tỉ số diện tích/phương sai ≈ 6,28, vuông ≈ 6,0
   const all = markerCandidates(g)
   const cands = squareOnly ? all.filter((c) => c.fill < 6.17) : all
@@ -456,26 +480,31 @@ function locateRobust(g: Gray, t: SheetTemplate, squareOnly = false): { H: numbe
   const n = cands.length
   const tried = new Set<string>()
   const hyps: { H: number[]; matched: number }[] = []
+  // khoảng cách giữa mọi cặp mốc tính sẵn (vòng lặp bên dưới chạy hàng trăm nghìn lượt)
+  const dist = new Float64Array(n * n)
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) dist[i * n + j] = Math.hypot(cands[i].x - cands[j].x, cands[i].y - cands[j].y)
 
   for (const roles of roleSets) {
     const [P, Q, R] = roles.map((i) => t.corners[i])
     const tPQ = Math.hypot(Q.x - P.x, Q.y - P.y)
     const tPR = Math.hypot(R.x - P.x, R.y - P.y)
-    for (let a = 0; a < n; a++)
+    const toAffine = affineSolver(P, Q, R)
+    if (!toAffine) continue
+    for (let a = 0; a < n; a++) {
+      if (now() > deadline) break
       for (let b = 0; b < n; b++) {
         if (b === a) continue
         const A = cands[a],
           B = cands[b]
-        const dAB = Math.hypot(B.x - A.x, B.y - A.y)
+        const dAB = dist[a * n + b]
         if (dAB < longSide * 0.15) continue
         for (let c = 0; c < n; c++) {
           if (c === a || c === b) continue
           const C = cands[c]
-          const dAC = Math.hypot(C.x - A.x, C.y - A.y)
+          const dAC = dist[a * n + c]
           const rr = dAB / dAC / (tPQ / tPR)
           if (rr < 0.6 || rr > 1.65) continue
-          const M = affine3([P, Q, R], [A, B, C])
-          if (!M) continue
+          const M = toAffine(A, B, C)
           const [ma, mb, , md, me] = M
           const det = ma * me - mb * md
           if (det <= 0) continue // ảnh lật gương -> sai
@@ -500,13 +529,15 @@ function locateRobust(g: Gray, t: SheetTemplate, squareOnly = false): { H: numbe
               bd = Infinity
             for (let k = 0; k < n; k++) {
               if (used.has(k)) continue
-              const e = Math.hypot(cands[k].x - px, cands[k].y - py)
+              const ex = cands[k].x - px,
+                ey = cands[k].y - py
+              const e = ex * ex + ey * ey
               if (e < bd) {
                 bd = e
                 bi = k
               }
             }
-            if (bi >= 0 && bd < tol && cands[bi].side > triSide * 0.65 && cands[bi].side < triSide * 1.5) {
+            if (bi >= 0 && Math.sqrt(bd) < tol && cands[bi].side > triSide * 0.65 && cands[bi].side < triSide * 1.5) {
               used.add(bi)
               src.push(m)
               dst.push(cands[bi])
@@ -554,6 +585,7 @@ function locateRobust(g: Gray, t: SheetTemplate, squareOnly = false): { H: numbe
           hyps.push({ H, matched: src.length })
         }
       }
+    }
   }
   if (!hyps.length)
     throw new OmrError(
@@ -579,7 +611,16 @@ function locateRobust(g: Gray, t: SheetTemplate, squareOnly = false): { H: numbe
 }
 
 /** Thu nhỏ ảnh xám (trung bình ô) */
+const smallCache = new WeakMap<Gray, Map<number, Gray>>()
 function downscale(g: Gray, f: number): Gray {
+  let m = smallCache.get(g)
+  if (!m) smallCache.set(g, (m = new Map()))
+  let s = m.get(f)
+  if (!s) m.set(f, (s = shrink(g, f)))
+  return s
+}
+
+function shrink(g: Gray, f: number): Gray {
   const W = Math.max(1, Math.round(g.w * f)),
     Hh = Math.max(1, Math.round(g.h * f))
   const out = new Float32Array(W * Hh)
@@ -680,7 +721,7 @@ function locateFast(g: Gray, t: SheetTemplate): { H: number[]; quality: number }
  *  3. Lặp lại ở độ phân giải thấp hơn (ảnh lớn đôi khi làm mốc ■ vỡ nét / dính chữ bên cạnh).
  * Lấy kết quả có vòng tròn ô tô hiện rõ nhất; đổi H về toạ độ ảnh gốc.
  */
-function locateMulti(g: Gray, t: SheetTemplate): { H: number[]; quality: number } {
+function locateMulti(g: Gray, t: SheetTemplate, deadline = Infinity, fastOnly = false): { H: number[]; quality: number } {
   const OK = 0.9
   let best: { H: number[]; quality: number } | null = null
   let firstErr: Error | null = null
@@ -689,6 +730,7 @@ function locateMulti(g: Gray, t: SheetTemplate): { H: number[]; quality: number 
     if (!best || r.quality > best.quality) best = { H, quality: r.quality }
   }
   const attempt = (fn: (x: Gray, tt: SheetTemplate) => { H: number[]; quality: number }, img: Gray, f: number) => {
+    if (now() > deadline) return false
     try {
       consider(fn(img, t), f)
     } catch (e) {
@@ -697,17 +739,23 @@ function locateMulti(g: Gray, t: SheetTemplate): { H: number[]; quality: number 
     return !!best && (best as { quality: number }).quality >= OK
   }
   if (attempt(locateFast, g, 1)) return best!
-  const robustSq = (x: Gray, tt: SheetTemplate) => locateRobust(x, tt, true)
+  const robustSq = (x: Gray, tt: SheetTemplate) => locateRobust(x, tt, true, deadline)
+  const robust = (x: Gray, tt: SheetTemplate) => locateRobust(x, tt, false, deadline)
+  if (fastOnly) {
+    // cách nhanh chưa khớp rõ (≥ 90%) thì coi như không phải mẫu này
+    throw firstErr || new OmrError('Không định vị được phiếu.')
+  }
   if (attempt(robustSq, g, 1)) return best!
-  if (attempt(locateRobust, g, 1)) return best!
+  if (attempt(robust, g, 1)) return best!
   const long = Math.max(g.w, g.h)
   for (const side of [1400, 1000]) {
     if (side >= long * 0.85) continue
     const f = side / long
+    if (now() > deadline) break
     const small = downscale(g, f)
     if (attempt(locateFast, small, f)) return best!
     if (attempt(robustSq, small, f)) return best!
-    if (attempt(locateRobust, small, f)) return best!
+    if (attempt(robust, small, f)) return best!
   }
   if (best && (best as { quality: number }).quality >= 0.8) return best
   if (best)
@@ -814,33 +862,35 @@ function ringEvidence(g: Gray, H: number[], t: SheetTemplate, rows: BubbleRow[])
     const R = row.r ?? t.bubbleR
     for (const o of row.opts) {
       tot++
-      let bestv = 0
-      for (let dy = -R * 0.6; dy <= R * 0.6; dy += R * 0.3)
-        for (let dx = -R * 0.6; dx <= R * 0.6; dx += R * 0.3) {
-          const v = ringContrast(g, H, o.x + dx, o.y + dy, R)
-          if (v > bestv) bestv = v
-        }
-      if (bestv > 18) ok++
+      // chỉ cần biết CÓ vị trí nào rõ vòng tròn hay không -> thấy là dừng
+      let hit = false
+      for (let dy = -R * 0.6; dy <= R * 0.6 && !hit; dy += R * 0.3)
+        for (let dx = -R * 0.6; dx <= R * 0.6 && !hit; dx += R * 0.3) hit = ringContrast(g, H, o.x + dx, o.y + dy, R) > 18
+      if (hit) ok++
     }
   }
   return tot ? ok / tot : 0
 }
 
-/** Độ tối trên vòng bán kính R trừ độ tối ở vòng ngoài 1.55R (đơn vị mức xám) */
+const RING_N = 16
+const RING_COS = Array.from({ length: RING_N }, (_, k) => Math.cos((k / RING_N) * Math.PI * 2))
+const RING_SIN = Array.from({ length: RING_N }, (_, k) => Math.sin((k / RING_N) * Math.PI * 2))
+
+/** Độ tối trên vòng bán kính R trừ độ tối ở vòng ngoài 1.55R (đơn vị mức xám). Hàm gọi nhiều nhất -> không tạo đối tượng tạm */
 function ringContrast(g: Gray, H: number[], cx: number, cy: number, R: number): number {
   let on = 0,
     off = 0
-  const N = 16
-  for (let k = 0; k < N; k++) {
-    const a = (k / N) * Math.PI * 2
-    const c = Math.cos(a),
-      s = Math.sin(a)
-    let p = applyH(H, { x: cx + c * R, y: cy + s * R })
-    on += sampleGray(g, p.x, p.y)
-    p = applyH(H, { x: cx + c * R * 1.55, y: cy + s * R * 1.55 })
-    off += sampleGray(g, p.x, p.y)
+  const at = (x: number, y: number) => {
+    const w = H[6] * x + H[7] * y + H[8]
+    return sampleGray(g, (H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w)
   }
-  return (off - on) / N
+  for (let k = 0; k < RING_N; k++) {
+    const c = RING_COS[k],
+      s = RING_SIN[k]
+    on += at(cx + c * R, cy + s * R)
+    off += at(cx + c * R * 1.55, cy + s * R * 1.55)
+  }
+  return (off - on) / RING_N
 }
 
 // ---------------- ĐO ĐỘ ĐẬM TỪNG Ô ----------------
@@ -1035,13 +1085,17 @@ export interface ReadBubblesOptions {
   gv?: number
   /** ảnh xám GIỮ mực đỏ (cùng kích thước với ảnh chính) — để đọc dấu ✓ / tô bút đỏ ở ô điểm giáo viên */
   redGray?: Gray
+  /** thời gian tối đa cho bước dò khung phiếu (ms); hết giờ thì dùng kết quả tốt nhất đã có, hoặc báo lỗi để chụp lại */
+  budgetMs?: number
+  /** chỉ thử cách dò nhanh (khi đoán xem ảnh thuộc mẫu phiếu nào) */
+  fastOnly?: boolean
 }
 
 /** Đáp số hợp lệ ghép từ lưới tô: số nguyên hoặc thập phân dấu phẩy, có thể có dấu trừ */
 export const P3_VALID = /^-?\d+(,\d+)?$/
 
 export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions): BubbleRead {
-  const { H, quality } = locateMulti(g, t)
+  const { H, quality } = locateMulti(g, t, opt.budgetMs ? now() + opt.budgetMs : Infinity, opt.fastOnly)
   if (t.code) {
     const v = readCode(g, H, t.code.bits, t.code.size)
     if (v === 0)
