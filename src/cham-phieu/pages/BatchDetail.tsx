@@ -1933,7 +1933,8 @@ function GradeSection(props: {
         )}
       </div>
 
-      {queue.map((it, idx) => (
+      {/* Đang chụp: tạm không vẽ các thẻ phiếu phía sau (mỗi thẻ có ảnh + bảng đáp án) để camera mượt và đỡ tốn bộ nhớ */}
+      {!camera && queue.map((it, idx) => (
         <QueueCard
           key={it.uid}
           index={idx + 1}
@@ -1953,7 +1954,7 @@ function GradeSection(props: {
         />
       ))}
 
-      {camera && <CameraCapture onCapture={(url) => addImages([{ name: `Ảnh chụp ${new Date().toLocaleTimeString('vi-VN')}`, dataUrl: url }])} onClose={() => setCamera(false)} />}
+      {camera && <CameraCapture pending={counts.waiting + counts.reading} onCapture={(url) => addImages([{ name: `Ảnh chụp ${new Date().toLocaleTimeString('vi-VN')}`, dataUrl: url }])} onClose={() => setCamera(false)} />}
     </>
   )
 }
