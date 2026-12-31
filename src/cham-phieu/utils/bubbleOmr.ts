@@ -90,6 +90,8 @@ export interface BubbleRead {
   detail: { row: BubbleRow; centers: Pt[]; scores: number[]; rings: number[]; chosen: number | null; flagged: boolean; marks?: number[] }[]
   /** Ma trận đồng nhất: toạ độ mẫu -> toạ độ ảnh gốc */
   H: number[]
+  /** Ma trận riêng cho vùng Họ tên / Mã đề khi mép trên giấy bị cong (cắt đúng khung chữ viết tay) */
+  Hhead?: number[]
   quality: number // 0..1: độ khớp mẫu
   inkLevel: number
 }
@@ -644,6 +646,13 @@ function shrink(g: Gray, f: number): Gray {
   return { w: W, h: Hh, d: out }
 }
 
+/** Khung phiếu đã định vị; code = mã cấu trúc đọc được trên ảnh (chỉ mẫu phiếu có mã) */
+interface Located {
+  H: number[]
+  quality: number
+  code?: { v: number; at?: Pt[] }
+}
+
 /** Đường nhanh: thấy đủ 4 mốc góc + mọi mốc phụ (ảnh chụp tốt — đa số trường hợp) */
 function locateFast(g: Gray, t: SheetTemplate): { H: number[]; quality: number } {
   const cands = markerCandidates(g)
@@ -721,14 +730,21 @@ function locateFast(g: Gray, t: SheetTemplate): { H: number[]; quality: number }
  *  3. Lặp lại ở độ phân giải thấp hơn (ảnh lớn đôi khi làm mốc ■ vỡ nét / dính chữ bên cạnh).
  * Lấy kết quả có vòng tròn ô tô hiện rõ nhất; đổi H về toạ độ ảnh gốc.
  */
-function locateMulti(g: Gray, t: SheetTemplate, deadline = Infinity, fastOnly = false): { H: number[]; quality: number } {
+function locateMulti(g: Gray, t: SheetTemplate, deadline = Infinity, fastOnly = false): Located {
   const OK = 0.9
-  let best: { H: number[]; quality: number } | null = null
+  // Giấy cong làm nhiều ô lệch khỏi vị trí dự kiến nên "độ khớp" thấp dù đúng phiếu. Nếu đọc được ĐÚNG mã cấu trúc in trên
+  // phiếu thì vẫn nhận khung (từng khối ô được căn riêng và kiểm lại sau trong readBubbles).
+  const OK_CODE = 0.7
+  const MIN_CODE = 0.5
+  let best: Located | null = null
   let firstErr: Error | null = null
   const consider = (r: { H: number[]; quality: number }, f: number) => {
     const H = f === 1 ? r.H : r.H.map((v, i) => (i < 6 ? v / f : v))
-    if (!best || r.quality > best.quality) best = { H, quality: r.quality }
+    if (best && r.quality <= best.quality) return
+    best = { H, quality: r.quality }
+    if (t.code && r.quality >= MIN_CODE) best.code = readCode(g, H, t.code.bits, t.code.size, t.code.value)
   }
+  const codeOk = () => !!best && !!t.code && best.code?.v === t.code.value
   const attempt = (fn: (x: Gray, tt: SheetTemplate) => { H: number[]; quality: number }, img: Gray, f: number) => {
     if (now() > deadline) return false
     try {
@@ -736,7 +752,7 @@ function locateMulti(g: Gray, t: SheetTemplate, deadline = Infinity, fastOnly = 
     } catch (e) {
       if (!firstErr) firstErr = e as Error
     }
-    return !!best && (best as { quality: number }).quality >= OK
+    return !!best && (best.quality >= OK || (!fastOnly && best.quality >= OK_CODE && codeOk()))
   }
   if (attempt(locateFast, g, 1)) return best!
   const robustSq = (x: Gray, tt: SheetTemplate) => locateRobust(x, tt, true, deadline)
@@ -757,7 +773,7 @@ function locateMulti(g: Gray, t: SheetTemplate, deadline = Infinity, fastOnly = 
     if (attempt(robustSq, small, f)) return best!
     if (attempt(robust, small, f)) return best!
   }
-  if (best && (best as { quality: number }).quality >= 0.8) return best
+  if (best && ((best as Located).quality >= 0.8 || codeOk())) return best
   if (best)
     throw new OmrError('Ảnh không khớp mẫu phiếu đã chọn (không thấy rõ các ô tròn ở vị trí cần). Kiểm tra lại loại phiếu, hoặc chụp lại gần hơn, thẳng hơn, đủ sáng.')
   throw firstErr || new OmrError('Không định vị được phiếu.')
@@ -772,12 +788,126 @@ function codeParityOk(v: number, nbits: number): boolean {
 }
 
 /**
- * Đọc dãy bit: ô vuông nhỏ đặc = 1, rỗng = 0 (so độ sáng lòng ô với nền quanh).
- * Dãy mã nằm ở mép trên, giữa 2 mốc góc — ảnh chụp điện thoại (giấy hơi cong / ống kính méo) có thể làm dãy mã
- * lệch 1–3 mm so với đường nối 2 mốc. Đọc đúng vị trí trước; nếu mã không hợp lệ thì dò dãy mã trong phạm vi ±3,5 mm
- * (cho phép lệch khác nhau ở 2 đầu dãy) và lấy vị trí rõ nét nhất cho mã hợp lệ.
+ * Lần theo dãy ô mã trên giấy CONG. Mép trên tờ giấy hay vểnh / võng nên dãy mã có thể lệch tới ~1 cm so với
+ * đường thẳng nối 2 mốc góc, và lệch khác nhau ở từng ô. Mỗi ô vuông (đặc hoặc rỗng) được chấm độ rõ tại mọi độ lệch,
+ * rồi quy hoạch động chọn đường đi trơn nhất qua cả dãy (hai ô liền nhau chỉ được lệch nhau rất ít).
+ * Trả về null nếu không thấy một dãy ô vuông rõ ràng — không đoán.
  */
-function readCode(g: Gray, H: number[], bits: Pt[], size: number): number {
+function trackCode(g: Gray, H: number[], bits: Pt[], size: number, expected: number): { v: number; at: Pt[] } | null {
+  const lum = (x: number, y: number) => {
+    const w = H[6] * x + H[7] * y + H[8]
+    return sampleGray(g, (H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w)
+  }
+  const SX = 0.5,
+    SY = 0.25
+  const NX = 4, // ±2 mm: chưa tới nửa bước ô mã (4,2 mm) -> không thể đọc lệch sang ô bên cạnh
+    NY = 40 // ±10 mm
+  const wx = 2 * NX + 1,
+    wy = 2 * NY + 1,
+    S = wx * wy
+  const h = size / 2
+  const cell = (cx: number, cy: number): { ev: number; solid: boolean } => {
+    // lòng ô
+    let inside = 0
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) inside += lum(cx + a * size * 0.2, cy + b * size * 0.2)
+    inside /= 9
+    // từng cạnh ô và nền ngay ngoài cạnh đó
+    let outSum = 0
+    const edge: number[] = []
+    const gap: number[] = []
+    for (const [ux, uy] of [
+      [0, -1],
+      [0, 1],
+      [-1, 0],
+      [1, 0],
+    ]) {
+      let e = 0,
+        o = 0
+      for (const k of [-0.6, 0, 0.6]) {
+        const px = cx + ux * h + (uy ? k * h : 0),
+          py = cy + uy * h + (ux ? k * h : 0)
+        e += lum(px, py)
+        // khe giữa 2 ô chỉ 1,2 mm -> đo nền ở giữa khe
+        const d = ux ? 0.6 : 1
+        o += lum(px + ux * d, py + uy * d)
+      }
+      edge.push(e / 3)
+      gap.push(o / 3)
+      outSum += o / 3
+    }
+    const paper = Math.max(40, outSum / 4)
+    const solid = inside < paper * 0.62
+    // độ rõ = cạnh YẾU nhất: ô vuông thật phải có đủ 4 cạnh; ô rỗng thì lòng phải sáng hơn cạnh
+    let weak = Infinity
+    for (let i = 0; i < 4; i++) {
+      const outer = solid ? gap[i] - (edge[i] + inside) / 2 : Math.min(gap[i] - edge[i], inside - edge[i])
+      weak = Math.min(weak, outer / paper)
+    }
+    return { ev: Math.max(-0.1, Math.min(0.3, weak)), solid }
+  }
+  const n = bits.length
+  const ev = bits.map(() => new Float64Array(S))
+  const sol = bits.map(() => new Uint8Array(S))
+  for (let i = 0; i < n; i++)
+    for (let a = 0; a < wx; a++)
+      for (let b = 0; b < wy; b++) {
+        const c = cell(bits[i].x + (a - NX) * SX, bits[i].y + (b - NY) * SY)
+        ev[i][a * wy + b] = c.ev
+        sol[i][a * wy + b] = c.solid ? 1 : 0
+      }
+  let cost = Float64Array.from(ev[0])
+  const back: Int32Array[] = []
+  for (let i = 1; i < n; i++) {
+    const nx = new Float64Array(S).fill(-Infinity)
+    const bk = new Int32Array(S)
+    for (let a = 0; a < wx; a++)
+      for (let b = 0; b < wy; b++) {
+        const s = a * wy + b
+        for (let da = -1; da <= 1; da++)
+          for (let db = -4; db <= 4; db++) {
+            const pa = a + da,
+              pb = b + db
+            if (pa < 0 || pb < 0 || pa >= wx || pb >= wy) continue
+            const v = cost[pa * wy + pb] - 0.01 * Math.abs(da) - 0.004 * Math.abs(db)
+            if (v > nx[s]) {
+              nx[s] = v
+              bk[s] = pa * wy + pb
+            }
+          }
+        nx[s] += ev[i][s]
+      }
+    back.push(bk)
+    cost = nx
+  }
+  let st = 0
+  for (let s = 1; s < S; s++) if (cost[s] > cost[st]) st = s
+  const path = new Array<number>(n)
+  for (let i = n - 1; i >= 0; i--) {
+    path[i] = st
+    if (i) st = back[i - 1][st]
+  }
+  const evs = path.map((s, i) => ev[i][s])
+  const mean = evs.reduce((t, v) => t + v, 0) / n
+  const poor = evs.filter((v) => v < 0.03).length
+  if (mean < 0.1) return null
+  let v = 0
+  path.forEach((s, i) => {
+    if (sol[i][s]) v |= 1 << i
+  })
+  // có ô không rõ (bị che, loá, vết bẩn): chỉ tin khi ra đúng mã của đợt chấm
+  if (v !== expected && (poor > 0 || !codeParityOk(v, n))) return null
+  const at = path.map((s, i) => ({ x: bits[i].x + (Math.floor(s / wy) - NX) * SX, y: bits[i].y + ((s % wy) - NY) * SY }))
+  return { v, at }
+}
+
+/**
+ * Đọc dãy bit: ô vuông nhỏ đặc = 1, rỗng = 0 (so độ sáng lòng ô với nền quanh).
+ *  1. Đọc đúng vị trí dự kiến: ra đúng mã của đợt chấm -> xong (giấy phẳng, đa số trường hợp).
+ *  2. Lần theo dãy ô vuông thật (giấy cong, xem trackCode).
+ *  3. Dò lệch thẳng ±3,5 mm — ảnh mờ không thấy rõ viền ô; chỉ tin khi ra ĐÚNG mã của đợt chấm.
+ * Trả về v = 0 khi không đọc được; at = vị trí thật từng ô mã (toạ độ mẫu) khi có.
+ */
+function readCode(g: Gray, H: number[], bits: Pt[], size: number, expected: number): { v: number; at?: Pt[] } {
   const lum = (x: number, y: number) => {
     const p = applyH(H, { x, y })
     return sampleGray(g, p.x, p.y)
@@ -794,36 +924,38 @@ function readCode(g: Gray, H: number[], bits: Pt[], size: number): number {
     const out = (lum(b.x + ox, b.y + oy - size * 1.1) + lum(b.x + ox, b.y + oy + size * 1.1)) / 2
     return { inside, out }
   }
-  const valueAt = (offs: { inside: number; out: number }[]) => offs.reduce((v, s, i) => (s.inside < s.out * 0.6 ? v | (1 << i) : v), 0)
+  const v0 = bits.reduce((v, b, i) => {
+    const s = sample(b, 0, 0)
+    return s.inside < s.out * 0.6 ? v | (1 << i) : v
+  }, 0)
+  if (v0 === expected) return { v: v0, at: bits }
 
-  const v0 = valueAt(bits.map((b) => sample(b, 0, 0)))
-  if (codeParityOk(v0, bits.length)) return v0
+  const tr = trackCode(g, H, bits, size, expected)
+  if (tr) return tr
 
-  // Dò lệch: bảng độ sáng mỗi ô theo (dx, dy), rồi thử mọi cặp lệch đầu dãy / cuối dãy (nội suy tuyến tính)
   const STEP = 0.25,
     RANGE = 3.5
   const DYS: number[] = []
   for (let d = -RANGE; d <= RANGE + 1e-9; d += STEP) DYS.push(+d.toFixed(2))
   const DXS = [-1, -0.5, 0, 0.5, 1]
-  const tab = bits.map((b) => DXS.map((ox) => DYS.map((oy) => sample(b, ox, oy))))
+  const tab = bits.map((b) =>
+    DXS.map((ox) =>
+      DYS.map((oy) => {
+        const s = sample(b, ox, oy)
+        return s.inside < s.out * 0.6 ? 1 : 0
+      }),
+    ),
+  )
   const last = Math.max(1, bits.length - 1)
-  let best: { v: number; score: number } | null = null
   for (let xi = 0; xi < DXS.length; xi++)
     for (let a = 0; a < DYS.length; a++)
       for (let z = 0; z < DYS.length; z++) {
-        let score = 0,
-          v = 0
-        for (let i = 0; i < bits.length; i++) {
-          const yi = Math.round(a + ((z - a) * i) / last)
-          const s = tab[i][xi][yi]
-          if (s.inside < s.out * 0.6) v |= 1 << i
-          score += Math.max(0, s.out - s.inside) / Math.max(1, s.out)
-        }
-        // ưu tiên vị trí gần chỗ dự kiến khi độ rõ ngang nhau
-        score -= 0.01 * (Math.abs(DYS[a]) + Math.abs(DYS[z]) + Math.abs(DXS[xi]))
-        if (codeParityOk(v, bits.length) && (!best || score > best.score)) best = { v, score }
+        let v = 0
+        for (let i = 0; i < bits.length; i++) if (tab[i][xi][Math.round(a + ((z - a) * i) / last)]) v |= 1 << i
+        if (v === expected) return { v, at: bits.map((b, i) => ({ x: b.x + DXS[xi], y: b.y + DYS[a] + ((DYS[z] - DYS[a]) * i) / last })) }
       }
-  return best ? best.v : v0
+  // đọc tại chỗ ra mã hợp lệ khác -> có thể là phiếu của đợt khác, nhưng không thấy rõ dãy ô vuông nên không khẳng định
+  return { v: 0 }
 }
 
 /** Có ô vuông đen tại toạ độ mẫu m? (lòng đậm, xung quanh sáng; cho phép lệch nửa cạnh) */
@@ -903,7 +1035,7 @@ interface Patch {
   scale: number
 }
 
-function patchFor(g: Gray, H: number[], rows: BubbleRow[], R: number, scale: number): Patch {
+function patchFor(g: Gray, H: number[], rows: BubbleRow[], R: number, scale: number, m = R * 3.2): Patch {
   let x0 = Infinity,
     y0 = Infinity,
     x1 = -Infinity,
@@ -915,7 +1047,6 @@ function patchFor(g: Gray, H: number[], rows: BubbleRow[], R: number, scale: num
       x1 = Math.max(x1, o.x)
       y1 = Math.max(y1, o.y)
     }
-  const m = R * 3.2
   x0 -= m
   y0 -= m
   x1 += m
@@ -946,77 +1077,162 @@ function ringOnPatch(p: Patch, cx: number, cy: number, R: number): number {
 }
 
 /**
- * Dò lại tâm ô thật trong khối: tìm độ lệch tốt nhất cho từng ô rồi khớp phép affine
- * (bền với ngoại lai) cho cả khối — giấy cong / in lệch vài mm vẫn bám đúng.
+ * Độ rõ của vòng tròn ở phía MỜ NHẤT trong 4 phía. Vòng tròn thật (trống hay đã tô) rõ cả 4 phía;
+ * đường kẻ khung, chữ "A B C D", "Đúng Sai" chỉ trúng một vài phía nên được ~0.
  */
-function refineBlock(p: Patch, rows: BubbleRow[], R: number, spacing: number): (row: BubbleRow, i: number) => Pt {
-  const lim = Math.min(spacing * 0.45, R * 1.4)
-  const st = Math.max(0.5, R / 10)
-  const samples: { x: number; y: number; dx: number; dy: number; v: number }[] = []
-  for (const r of rows)
-    for (const o of r.opts) {
-      let bv = -Infinity,
-        bx = 0,
-        by = 0
-      for (let dy = -lim; dy <= lim; dy += st)
-        for (let dx = -lim; dx <= lim; dx += st) {
-          const v = ringOnPatch(p, o.x + dx, o.y + dy, R)
-          if (v > bv) {
-            bv = v
-            bx = dx
-            by = dy
-          }
-        }
-      samples.push({ x: o.x, y: o.y, dx: bx, dy: by, v: bv })
+function fullRing(p: Patch, cx: number, cy: number, R: number): number {
+  const q = [0, 0, 0, 0]
+  let off = 0
+  for (let k = 0; k < RING_N; k++) {
+    const c = RING_COS[k],
+      s = RING_SIN[k]
+    q[k >> 2] += pv(p, cx + c * R, cy + s * R)
+    off += pv(p, cx + c * R * 1.5, cy + s * R * 1.5)
+  }
+  return Math.max(0, off / RING_N - Math.max(q[0], q[1], q[2], q[3]) / 4)
+}
+
+/** Bước hàng của khối (khoảng cách dọc nhỏ nhất giữa hai hàng ô) */
+function rowPitch(rows: BubbleRow[]): number {
+  const ys = rows.flatMap((r) => r.opts.map((o) => o.y)).sort((a, b) => a - b)
+  let best = Infinity
+  for (let i = 1; i < ys.length; i++) if (ys[i] - ys[i - 1] > 0.5 && ys[i] - ys[i - 1] < best) best = ys[i] - ys[i - 1]
+  return Number.isFinite(best) ? best : spacingOf(rows)
+}
+
+/** Độ lệch (dx, dy) = hàm bậc nhất của vị trí trong khối, khớp bình phương tối thiểu; ít điểm thì chỉ tịnh tiến */
+function fitOffsets(use: { x: number; y: number; dx: number; dy: number }[], mdx: number, mdy: number): (m: Pt) => Pt {
+  if (use.length < 6) return () => ({ x: mdx, y: mdy })
+  const cx = use.reduce((s, u) => s + u.x, 0) / use.length
+  const cy = use.reduce((s, u) => s + u.y, 0) / use.length
+  const fit = (key: 'dx' | 'dy') => {
+    let sxx = 0,
+      sxy = 0,
+      syy = 0,
+      sxv = 0,
+      syv = 0,
+      sv = 0
+    for (const u of use) {
+      const X = u.x - cx,
+        Y = u.y - cy,
+        V = u[key]
+      sxx += X * X
+      sxy += X * Y
+      syy += Y * Y
+      sxv += X * V
+      syv += Y * V
+      sv += V
     }
-  // bỏ ô có tín hiệu yếu, rồi bỏ ngoại lai so với trung vị
-  const strong = samples.filter((s) => s.v > 12)
-  const use0 = strong.length >= 3 ? strong : samples
+    const det = sxx * syy - sxy * sxy
+    const a0 = sv / use.length
+    if (Math.abs(det) < 1e-6) return [a0, 0, 0]
+    return [a0, (sxv * syy - syv * sxy) / det, (syv * sxx - sxv * sxy) / det]
+  }
+  const a = fit('dx'),
+    b = fit('dy')
+  return (m) => ({ x: a[0] + a[1] * (m.x - cx) + a[2] * (m.y - cy), y: b[0] + b[1] * (m.x - cx) + b[2] * (m.y - cy) })
+}
+
+/**
+ * Tìm vị trí ô thật của cả khối (giấy cong / in lệch), chống bám nhầm sang hàng bên cạnh.
+ *
+ * Giấy cong có thể đẩy cả khối lệch quá nửa hàng; nếu chỉ dò riêng từng ô thì ô nào cũng "trúng" vòng tròn của hàng kề
+ * và cả cột câu bị đọc sai một hàng. Vì vậy:
+ *  1. Tính sẵn độ rõ vòng tròn của từng ô ở mọi độ lệch trong khoảng ± hơn 1 hàng.
+ *  2. Từ nhiều độ lệch xuất phát, căn khối bằng phép affine (bền với ngoại lai).
+ *  3. Mỗi cách căn được đếm số ô trúng vòng tròn rõ ĐỦ 4 PHÍA: đúng hàng thì trúng hết, lệch một hàng thì
+ *     hụt trọn hàng đầu hoặc hàng cuối (rơi vào chữ A B C D, đường kẻ khung, giấy trắng).
+ *  4. Lấy cách trúng nhiều nhất; ngang nhau thì lấy cách gần vị trí dự kiến hơn.
+ */
+function alignBlock(p: Patch, rows: BubbleRow[], R: number, spacing: number, pitch: number): (m: Pt) => Pt {
+  const pts = rows.flatMap((r) => r.opts)
+  const n = pts.length
+  const st = R / 8
+  const nx = Math.ceil(Math.min(spacing * 0.45, R * 1.4) / st),
+    ny = Math.ceil((pitch * 1.6) / st)
+  const W = 2 * nx + 1,
+    Hn = 2 * ny + 1
+  const maps = pts.map((o) => {
+    const a = new Float32Array(W * Hn)
+    for (let j = 0; j < Hn; j++) for (let i = 0; i < W; i++) a[j * W + i] = ringOnPatch(p, o.x + (i - nx) * st, o.y + (j - ny) * st, R)
+    return a
+  })
   const med = (a: number[]) => {
     const s = [...a].sort((x, y) => x - y)
     return s.length ? s[Math.floor(s.length / 2)] : 0
   }
-  const mdx = med(use0.map((s) => s.dx)),
-    mdy = med(use0.map((s) => s.dy))
-  const use = use0.filter((s) => Math.hypot(s.dx - mdx, s.dy - mdy) < R * 0.7)
-  // khớp dx = a + b x + c y (và dy tương tự); ít điểm thì chỉ tịnh tiến
-  let fx = (_x: number, _y: number) => mdx
-  let fy = (_x: number, _y: number) => mdy
-  if (use.length >= 6) {
-    const cx = use.reduce((s, u) => s + u.x, 0) / use.length
-    const cy = use.reduce((s, u) => s + u.y, 0) / use.length
-    const fit = (key: 'dx' | 'dy') => {
-      let sxx = 0,
-        sxy = 0,
-        syy = 0,
-        sxv = 0,
-        syv = 0,
-        sv = 0
-      for (const u of use) {
-        const X = u.x - cx,
-          Y = u.y - cy,
-          V = u[key]
-        sxx += X * X
-        sxy += X * Y
-        syy += Y * Y
-        sxv += X * V
-        syv += Y * V
-        sv += V
-      }
-      const det = sxx * syy - sxy * sxy
-      const a0 = sv / use.length
-      if (Math.abs(det) < 1e-6) return (_x: number, _y: number) => a0
-      const b = (sxv * syy - syv * sxy) / det
-      const c = (syv * sxx - sxv * sxy) / det
-      return (x: number, y: number) => a0 + b * (x - cx) + c * (y - cy)
+  /** mỗi ô: chỗ rõ vòng tròn nhất trong cửa sổ quanh độ lệch dự kiến của ô đó */
+  const peaks = (at: (m: Pt) => Pt, wx: number, wy: number) =>
+    pts.map((o, k) => {
+      const c = at(o)
+      const ci = Math.round(c.x / st) + nx,
+        cj = Math.round(c.y / st) + ny
+      const rx = Math.round(wx / st),
+        ry = Math.round(wy / st)
+      let bv = -Infinity,
+        bi = ci,
+        bj = cj
+      for (let j = Math.max(0, cj - ry); j <= Math.min(Hn - 1, cj + ry); j++)
+        for (let i = Math.max(0, ci - rx); i <= Math.min(W - 1, ci + rx); i++) {
+          const v = maps[k][j * W + i]
+          if (v > bv) {
+            bv = v
+            bi = i
+            bj = j
+          }
+        }
+      return { x: o.x, y: o.y, dx: (bi - nx) * st, dy: (bj - ny) * st, v: bv }
+    })
+  const strongOf = <T extends { v: number }>(a: T[]) => {
+    const s = a.filter((u) => u.v > 12)
+    return s.length >= 3 ? s : a
+  }
+  const cands: { at: (m: Pt) => Pt; hit: number[]; shift: number }[] = []
+  const seen = new Set<string>()
+  for (let k = -5; k <= 5; k++) {
+    const s0 = (k * pitch) / 4
+    // lượt 1: cửa sổ rộng gần nửa hàng, lấy trung vị rồi khớp affine
+    const u0 = strongOf(peaks(() => ({ x: 0, y: s0 }), nx * st, pitch * 0.45))
+    const mx = med(u0.map((u) => u.dx)),
+      my = med(u0.map((u) => u.dy))
+    let at = fitOffsets(u0.filter((u) => Math.hypot(u.dx - mx, u.dy - my) < R * 0.7), mx, my)
+    // lượt 2, 3: cửa sổ hẹp quanh vị trí vừa khớp -> bám đúng cả khi khối bị nghiêng / cong
+    for (let it = 0; it < 2; it++) {
+      const prev = at
+      const u = strongOf(peaks(prev, R * 0.6, R * 0.6))
+      const d = u.map((q) => {
+        const c = prev(q)
+        return { x: q.dx - c.x, y: q.dy - c.y }
+      })
+      const ex = med(d.map((q) => q.x)),
+        ey = med(d.map((q) => q.y))
+      const keep = u.filter((_, i) => Math.hypot(d[i].x - ex, d[i].y - ey) < R * 0.45)
+      if (keep.length < 3) break
+      at = fitOffsets(keep, med(keep.map((q) => q.dx)), med(keep.map((q) => q.dy)))
     }
-    fx = fit('dx')
-    fy = fit('dy')
+    const key = pts.map((o) => Math.round(at(o).y / (R * 0.5))).join()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const hit = pts.map((o) => {
+      const c = at(o)
+      let b = 0
+      for (const ey of [-0.15, 0, 0.15]) for (const ex of [-0.15, 0, 0.15]) b = Math.max(b, fullRing(p, o.x + c.x + ex * R, o.y + c.y + ey * R, R))
+      return b
+    })
+    cands.push({ at, hit, shift: Math.abs(at({ x: med(pts.map((o) => o.x)), y: med(pts.map((o) => o.y)) }).y) })
   }
-  return (row, i) => {
-    const o = row.opts[i]
-    return { x: o.x + fx(o.x, o.y), y: o.y + fy(o.x, o.y) }
+  // mức vòng tròn rõ của khối này, lấy từ cách căn tốt nhất
+  const ref = Math.max(...cands.map((c) => med(c.hit)))
+  let best = cands[0],
+    bs = -Infinity
+  for (const c of cands) {
+    const s = c.hit.reduce((t, v) => t + Math.min(1, v / Math.max(3, ref * 0.6)), 0) / n - (0.02 * c.shift) / pitch
+    if (s > bs) {
+      bs = s
+      best = c
+    }
   }
+  return best.at
 }
 
 /**
@@ -1095,12 +1311,12 @@ export interface ReadBubblesOptions {
 export const P3_VALID = /^-?\d+(,\d+)?$/
 
 export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions): BubbleRead {
-  const { H, quality } = locateMulti(g, t, opt.budgetMs ? now() + opt.budgetMs : Infinity, opt.fastOnly)
+  const { H, quality, code } = locateMulti(g, t, opt.budgetMs ? now() + opt.budgetMs : Infinity, opt.fastOnly)
   if (t.code) {
-    const v = readCode(g, H, t.code.bits, t.code.size)
-    if (v === 0)
+    const v = code?.v ?? 0
+    if (!v)
       throw new OmrError(
-        'Ảnh này không có dãy ô mã của phiếu lớp (do web in) — có thể là PHIẾU CỦA TRƯỜNG. Nếu đúng vậy, chọn "↔ Đổi loại phiếu…" ở đầu trang rồi bấm Đọc lại.',
+        'Đã thấy khung phiếu nhưng không đọc được dãy ô vuông nhỏ (mã phiếu) ở mép trên tờ giấy — thường do mép giấy cong / gấp, bị che, loá sáng hoặc ảnh mờ. Hãy vuốt phẳng tờ giấy, chụp từ trên xuống, thấy rõ cả mép trên rồi bấm Đọc lại. Nếu đã phẳng mà vẫn báo lỗi: kiểm tra phiếu có đúng là in từ đợt chấm này không.',
       )
     if (v !== t.code.value)
       throw new OmrError(
@@ -1126,6 +1342,8 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
     blocks.get(r.block)!.push(r)
   }
 
+  /** vị trí từng khối sau khi căn: để kiểm các khối kề nhau có khớp nhau không */
+  const placed: { cx: number; cy: number; hw: number; hh: number; pitch: number; off: (m: Pt) => Pt }[] = []
   type Det = BubbleRead['detail'][number]
   const detail: Det[] = []
   // ô điểm giáo viên (part 5) quyết định riêng — không trộn vào thống kê mức tô của học sinh
@@ -1136,12 +1354,23 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
     const R = rows[0].r ?? R0
     // ô điểm giáo viên tô bằng MỰC ĐỎ -> đọc trên ảnh xám GIỮ mực đỏ (ảnh chính đã xoá mực đỏ để không lẫn vết chấm bài)
     const src = rows[0].part === 5 && opt.redGray ? opt.redGray : g
-    const patch = patchFor(src, H, rows, R, scale)
     const sp = spacingOf(rows)
+    const pitch = rowPitch(rows)
+    const patch = patchFor(src, H, rows, R, scale, Math.max(R * 3.2, pitch * 2.4 + R * 2))
     // căn chỉnh dùng cả khối (kể cả câu không dùng) để có nhiều điểm tựa
-    const pos = refineBlock(patch, rows, R, sp)
+    const off = alignBlock(patch, rows, R, sp, pitch)
+    const bx = rows.flatMap((r) => r.opts.map((o) => o.x)),
+      by = rows.flatMap((r) => r.opts.map((o) => o.y))
+    const x0 = Math.min(...bx),
+      x1 = Math.max(...bx),
+      y0 = Math.min(...by),
+      y1 = Math.max(...by)
+    placed.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, pitch, off })
     for (const row of mine) {
-      const centers = row.opts.map((_, i) => pos(row, i))
+      const centers = row.opts.map((o) => {
+        const d = off(o)
+        return { x: o.x + d.x, y: o.y + d.y }
+      })
       const gvRow = row.part === 5
       const scores = centers.map((c) => (gvRow ? markCoverage(patch, c, R) : fillScore(patch, c, R)))
       const rings = centers.map((c) => ringOnPatch(patch, c.x, c.y, R))
@@ -1149,6 +1378,34 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
     }
   }
 
+  // Giấy cong trơn -> hai khối kề nhau phải lệch gần như nhau. Chênh cỡ nửa hàng trở lên nghĩa là có khối đã bám nhầm hàng.
+  for (const a of placed) {
+    let nb: (typeof placed)[number] | null = null,
+      nd = Infinity
+    for (const b of placed) {
+      if (b === a) continue
+      const d = Math.max(0, Math.abs(a.cx - b.cx) - a.hw - b.hw) + Math.max(0, Math.abs(a.cy - b.cy) - a.hh - b.hh)
+      if (d < nd) {
+        nd = d
+        nb = b
+      }
+    }
+    if (!nb) continue
+    // so độ lệch của hai khối tại điểm giữa chỗ giáp nhau
+    const m = { x: (a.cx + nb.cx) / 2, y: Math.max(a.cy - a.hh, nb.cy - nb.hh) <= Math.min(a.cy + a.hh, nb.cy + nb.hh) ? (Math.max(a.cy - a.hh, nb.cy - nb.hh) + Math.min(a.cy + a.hh, nb.cy + nb.hh)) / 2 : (a.cy + nb.cy) / 2 }
+    const da = a.off(m),
+      db = nb.off(m)
+    if (Math.abs(da.y - db.y) > 0.55 * Math.min(a.pitch, nb.pitch))
+      throw new OmrError('Tờ giấy cong / nhăn nên máy không chắc hàng nào là câu nào. Hãy vuốt phẳng tờ giấy rồi chụp lại từ trên xuống.')
+  }
+
+  // Khung chỉ được nhận nhờ mã phiếu (giấy cong nhiều): sau khi căn từng khối, gần như mọi ô phải trúng vòng tròn.
+  // Không đạt thì báo chụp lại, tuyệt đối không đọc đoán.
+  if (quality < 0.8) {
+    const rs = detail.flatMap((d) => d.rings)
+    if (rs.filter((v) => v > 12).length < rs.length * 0.95)
+      throw new OmrError('Tờ giấy cong / nhăn quá nhiều nên máy không bám chắc được các ô tô. Hãy vuốt phẳng tờ giấy rồi chụp lại từ trên xuống.')
+  }
 
   // Bù mức mực in sẵn trong từng loại ô: ô có chữ in bên trong (Ⓐ Ⓑ Ⓒ Ⓓ) — chữ B nhiều nét hơn A, C, D nên ô B trống
   // vẫn hơi sẫm. Mức nền của từng phương án = phân vị 25% điểm của phương án đó qua các câu Phần I (đa số là ô trống).
@@ -1517,7 +1774,32 @@ export function readBubbles(g: Gray, t: SheetTemplate, opt: ReadBubblesOptions):
       if (notes.length) for (const r of list) if (r.multi.length || r.faint !== null) r.d.flagged = true
     }
   }
-  return { p1, p2, p3, ids, gv, flags, detail, H, quality, inkLevel }
+  return { p1, p2, p3, ids, gv, flags, detail, H, Hhead: headH(H, t, code?.at, detail), quality, inkLevel }
+}
+
+/**
+ * Mép trên giấy cong -> khung Họ tên / STT / Lớp / Mã đề lệch khỏi vị trí dự kiến, cắt ảnh gửi AI sẽ mất chữ.
+ * Tính lại phép nắn cho riêng vùng này từ dãy ô mã (ngay trên khung) và các hàng ô đầu của Phần I (ngay dưới khung).
+ */
+function headH(H: number[], t: SheetTemplate, codeAt: Pt[] | undefined, detail: BubbleRead['detail']): number[] | undefined {
+  if (!t.code || !codeAt || t.kind !== 'class') return undefined
+  const bits = t.code.bits
+  const src: Pt[] = []
+  const dst: Pt[] = []
+  const add = (m: Pt, real: Pt) => {
+    src.push(m)
+    dst.push(applyH(H, real))
+  }
+  bits.forEach((b, i) => add(b, codeAt[i]))
+  const p1 = detail.filter((d) => d.row.part === 1)
+  if (!p1.length) return undefined
+  const yTop = Math.min(...p1.map((d) => d.row.opts[0].y))
+  for (const d of p1) if (d.row.opts[0].y < yTop + 16) d.row.opts.forEach((o, i) => add(o, d.centers[i]))
+  // giấy phẳng: giữ nguyên phép nắn chung
+  if (!src.some((m, i) => { const q = applyH(H, m); const u = applyH(H, { x: m.x + 1, y: m.y }); return Math.hypot(q.x - dst[i].x, q.y - dst[i].y) > 1.5 * Math.hypot(u.x - q.x, u.y - q.y) })) return undefined
+  // mép phải tờ giấy: dãy mã không tới đó -> dùng thêm mốc góc trên-phải
+  add(t.corners[1], t.corners[1])
+  return homographyLS(src, dst) ?? undefined
 }
 
 function spacingOf(rows: BubbleRow[]): number {

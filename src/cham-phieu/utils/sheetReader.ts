@@ -185,6 +185,6 @@ export function readSheetPixels(rgba: Uint8ClampedArray, w: number, h: number, c
     br,
     frame: warpRegion(gc, br.H, f, frameScale),
     frameScale,
-    crops: t.crops.filter((r) => withP3 || r.id !== 'p3').map((r) => warpRegion(gc, br.H, r, Math.min(1500 / r.w, ppu * 1.3))),
+    crops: t.crops.filter((r) => withP3 || r.id !== 'p3').map((r) => (r.id === 'header' && br.Hhead ? { ...r, H: br.Hhead, y: r.y - 3, h: r.h + 5 } : { ...r, H: br.H })).map((r) => warpRegion(gc, r.H, r, Math.min(1500 / r.w, ppu * 1.3))),
   }
 }
